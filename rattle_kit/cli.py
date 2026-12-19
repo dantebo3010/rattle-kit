@@ -57,6 +57,50 @@ def _cmd_check(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+def _cmd_bench(args: argparse.Namespace) -> int:
+    from .bench import BenchError, format_report, load_config, run_bench
+
+    config_path = Path(args.config)
+    try:
+        config = load_config(config_path)
+        report = run_bench(
+            config, config_path.resolve().parent, repeats_override=args.repeats
+        )
+    except BenchError as exc:
+        print(f"rattle-kit bench: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_report(report))
+    return 0 if report["correct"] else 1
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    from .doctor import format_checks, run_checks
+
+    root = Path(args.directory)
+    if not root.exists():
+        print(f"rattle-kit doctor: {root} does not exist", file=sys.stderr)
+        return 2
+    checks = run_checks(root)
+    fails = sum(1 for c in checks if c["status"] == "fail")
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "root": str(root),
+                    "ok": fails == 0,
+                    "checks": checks,
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(format_checks(checks))
+    return 1 if fails else 0
+
+
 _DELEGATED = ("ensures", "gate", "review", "scan")
 
 
@@ -89,6 +133,22 @@ def main(argv: list[str] | None = None) -> int:
     p_check.add_argument("directory", nargs="?", default=".", help="project directory (default: .)")
     p_check.add_argument("--json", action="store_true", help="machine-readable output")
     p_check.set_defaults(func=_cmd_check)
+
+    p_bench = sub.add_parser(
+        "bench",
+        help="benchmark implementations of one spec, correctness gate first",
+    )
+    p_bench.add_argument("config", help="bench config JSON (or TOML on Python 3.11+)")
+    p_bench.add_argument("--repeats", type=int, default=None, help="override config repeats")
+    p_bench.add_argument("--json", action="store_true", help="machine-readable output")
+    p_bench.set_defaults(func=_cmd_bench)
+
+    p_doctor = sub.add_parser(
+        "doctor", help="check this machine and repo are ready for Rattle work"
+    )
+    p_doctor.add_argument("directory", nargs="?", default=".", help="project directory (default: .)")
+    p_doctor.add_argument("--json", action="store_true", help="machine-readable output")
+    p_doctor.set_defaults(func=_cmd_doctor)
 
     # Vendored sibling tools, one toolchain: each delegates to the
     # subpackage copied from its standalone repo (same author, MIT),

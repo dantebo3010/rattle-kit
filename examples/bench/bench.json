@@ -1,0 +1,1 @@
+{"implementations":[{"name":"naive","python":"checksum:naive"},{"name":"fast","python":"checksum:fast"}],"name":"checksum: naive loop vs built-in sum","repeats":5,"sizes":[1000,100000,1000000],"warmup":1}

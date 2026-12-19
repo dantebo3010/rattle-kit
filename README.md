@@ -43,7 +43,28 @@ rattle-kit ensures scan src/     # contract coverage for Python today
 rattle-kit gate src/auth.py      # sensitive change needs evidence
 rattle-kit review --base main    # flag contract weakening in a diff
 rattle-kit scan contracts/       # find weak or trivial contracts
+rattle-kit bench bench.json      # speed, but only after outputs match
+rattle-kit doctor                # is this machine/repo ready?
 ```
+
+`bench` compares implementations of the same spec, the way the
+verified zlib was compared against libdeflate: a JSON (or TOML)
+config names Python functions (`module:function`) or commands with a
+`{size}` placeholder, plus input sizes. Every implementation's
+output must match the first entry on every size before any timing
+is reported; a mismatch fails the run and no speedup is claimed.
+Reports median/min time, throughput, and speedup versus the first
+entry, with `--json` for CI. Worked example, naive vs optimized
+checksum, in `examples/bench/`. Only run configs you trust:
+commands execute with your privileges.
+
+`doctor` checks the development environment: Python 3.9+, git, gh
+installed and authenticated (checked by exit code, account details
+never printed), AGENTS.md/CLAUDE.md brief, `contracts/` directory,
+CI workflow, sibling rattle tools, and whether the Rattle compiler
+is on PATH (usually not, and that is expected; see limits). Each
+check is pass/warn/fail with a fix hint; exit 1 only on failures,
+`--json` for agents and CI.
 
 Run `rattle-kit <subcommand> --help` for each tool's full options.
 The standalone repos (rattle-ensures, rattle-gate, rattle-review,
