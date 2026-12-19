@@ -558,6 +558,125 @@ def _cmd_playground(args) -> int:
     return 0
 
 
+def _cmd_keyring(args) -> int:
+    import os
+
+    from .keyring import (DEFAULT_VAULT, KeyringError, Vault,
+                          crypto_backend, public_item, serve)
+
+    def passphrase() -> str:
+        value = os.environ.get(args.passphrase_env, "")
+        if not value:
+            raise KeyringError(
+                f"passphrase environment variable "
+                f"{args.passphrase_env} is unset or empty",
+                fix=f"export {args.passphrase_env}=... "
+                    "(never pass passphrases in argv)")
+        return value
+
+    vault_path = Path(args.vault or DEFAULT_VAULT).expanduser()
+    try:
+        if args.keyring_command == "init":
+            vault = Vault.create(vault_path, passphrase(),
+                                 force=args.force)
+            report = {"vault": str(vault_path), "items": 0,
+                      "backend": crypto_backend(), "ok": True}
+        elif args.keyring_command == "serve":
+            if args.json:
+                print(json.dumps({
+                    "service": "org.freedesktop.secrets",
+                    "vault": str(vault_path),
+                    "backend": crypto_backend(),
+                    "session_algorithms": ["plain"],
+                    "note": "run without --json to serve; passphrase "
+                            "from environment, collection unlocked",
+                }, indent=2))
+                return 0
+            vault = Vault.load(vault_path, passphrase())
+            print(f"rattle-kit keyring: serving "
+                  f"org.freedesktop.secrets from {vault_path}",
+                  file=sys.stderr)
+            return serve(vault, ready_file=args.ready_file)
+        else:
+            vault = Vault.load(vault_path, passphrase())
+            if args.keyring_command == "set":
+                if args.value_env:
+                    secret = os.environ.get(args.value_env)
+                    if secret is None:
+                        raise KeyringError(
+                            f"value environment variable "
+                            f"{args.value_env} is unset",
+                            fix="export it, or use --value-stdin")
+                    secret_bytes = secret.encode()
+                else:
+                    secret_bytes = sys.stdin.buffer.read().rstrip(b"\n")
+                attributes = {"service": args.service,
+                              "account": args.account,
+                              "username": args.account}
+                for pair in args.attr or []:
+                    if "=" not in pair:
+                        raise KeyringError(
+                            f"--attr expects KEY=VALUE, got {pair!r}")
+                    k, v = pair.split("=", 1)
+                    attributes[k] = v
+                item = vault.set_item(
+                    args.label or f"{args.service}/{args.account}",
+                    attributes, secret_bytes)
+                report = {"ok": True, "item": public_item(item)}
+            elif args.keyring_command in ("list", "search"):
+                attrs = {}
+                if args.service:
+                    attrs["service"] = args.service
+                if args.account:
+                    attrs["account"] = args.account
+                items = [public_item(i) for i in vault.search(attrs)]
+                report = {"ok": True, "items": items, "count": len(items)}
+            elif args.keyring_command == "get":
+                found = vault.search({"service": args.service,
+                                      "account": args.account})
+                if not found:
+                    print(f"rattle-kit keyring: no secret for "
+                          f"{args.service}/{args.account}",
+                          file=sys.stderr)
+                    return 1
+                item = found[0]
+                report = {"ok": True, "item": public_item(item)}
+                if args.show:
+                    report["secret"] = item["secret"].decode(
+                        "utf-8", errors="surrogateescape")
+            elif args.keyring_command == "delete":
+                found = vault.search({"service": args.service,
+                                      "account": args.account})
+                if not found:
+                    print(f"rattle-kit keyring: no secret for "
+                          f"{args.service}/{args.account}",
+                          file=sys.stderr)
+                    return 1
+                vault.delete(found[0]["id"])
+                report = {"ok": True, "deleted": public_item(found[0])}
+            else:  # pragma: no cover
+                return 2
+    except KeyringError as exc:
+        print(f"rattle-kit keyring: {exc}", file=sys.stderr)
+        if exc.fix:
+            print(f"fix: {exc.fix}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    elif args.keyring_command == "get" and args.show:
+        print(report["secret"])
+    elif args.keyring_command in ("list", "search"):
+        for item in report["items"]:
+            print(f"{item['service']}/{item['account']}  "
+                  f"{item['label']}  id={item['id']}")
+        print(f"rattle-kit keyring: {report['count']} item(s); "
+              "values never listed, use get --show")
+    else:
+        print(f"rattle-kit keyring: {args.keyring_command} ok "
+              f"({vault_path})")
+    return 0
+
+
 _DELEGATED = ("ensures", "gate", "review", "scan", "fuzz", "mcp")
 
 
@@ -821,6 +940,56 @@ def main(argv: list[str] | None = None) -> int:
     p_play.add_argument("--json", action="store_true",
                         help="machine-readable output")
     p_play.set_defaults(func=_cmd_playground)
+
+    p_kr = sub.add_parser(
+        "keyring",
+        help="our own encrypted vault + Secret Service daemon "
+             "(org.freedesktop.secrets) for headless Linux")
+    kr_sub = p_kr.add_subparsers(dest="keyring_command", required=True)
+    for verb, help_text in (
+        ("init", "create an encrypted vault (passphrase from env)"),
+        ("set", "store a secret by service+account (value env/stdin)"),
+        ("get", "show metadata; value only with explicit --show"),
+        ("delete", "delete a secret by service+account"),
+        ("list", "list item metadata, never values"),
+        ("search", "search item metadata, never values"),
+        ("serve", "serve org.freedesktop.secrets on the session bus"),
+    ):
+        p = kr_sub.add_parser(verb, help=help_text)
+        p.add_argument("--vault", default=None,
+                       help="vault file (default: "
+                            "~/.local/share/rattle-kit/keyring-vault.json)")
+        p.add_argument("--passphrase-env",
+                       default="RATTLE_KEYRING_PASSPHRASE",
+                       help="env var holding the passphrase "
+                            "(default: RATTLE_KEYRING_PASSPHRASE)")
+        if verb == "init":
+            p.add_argument("--force", action="store_true",
+                           help="replace an existing vault")
+        if verb in ("set", "get", "delete"):
+            p.add_argument("--service", required=True)
+            p.add_argument("--account", required=True)
+        if verb == "set":
+            p.add_argument("--label", default=None)
+            p.add_argument("--attr", action="append", metavar="KEY=VALUE",
+                           help="extra attribute (repeatable)")
+            p.add_argument("--value-env", default=None,
+                           help="env var holding the secret value")
+            p.add_argument("--value-stdin", action="store_true",
+                           help="read secret value from stdin (default)")
+        if verb == "get":
+            p.add_argument("--show", action="store_true",
+                           help="print the secret value (explicit)")
+        if verb in ("list", "search"):
+            p.add_argument("--service", default=None)
+            p.add_argument("--account", default=None)
+        if verb == "serve":
+            p.add_argument("--ready-file", default=None,
+                           help="write this file once the bus name "
+                                "is claimed")
+        p.add_argument("--json", action="store_true",
+                       help="machine-readable output")
+        p.set_defaults(func=_cmd_keyring)
 
     # Vendored sibling tools, one toolchain: each delegates to the
     # subpackage copied from its standalone repo (same author, MIT),

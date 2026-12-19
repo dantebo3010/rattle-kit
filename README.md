@@ -72,6 +72,8 @@ rattle-kit lemma graph --json                            # seed library dependen
 rattle-kit lemma graph contracts/ --json                 # nodes, edges, order, missing, cycles
 rattle-kit lemma suggest contracts/auth.md --json        # seed lemmas worth depending on
 rattle-kit lemma check contracts/auth.md --json          # missing constant-time / effects gaps
+rattle-kit keyring init --json                           # encrypted vault (passphrase from env)
+rattle-kit keyring serve                                 # org.freedesktop.secrets daemon
 ```
 
 `bench` compares implementations of the same spec, the way the
@@ -290,6 +292,40 @@ graph never says a contract is true or a dependency discharged,
 and the constant-time template says plainly that a contract alone
 does not prove timing.
 
+`keyring` is our own Secret Service for headless Linux, built because
+gnome-keyring is an apt package that vanishes when a VM is replaced,
+and go-keyring clients (Antigravity CLI and friends) then cannot
+persist OAuth tokens. Two layers. The vault is one encrypted file
+(`~/.local/share/rattle-kit/keyring-vault.json`, mode 0600, atomic
+writes): AES-256-GCM with the key derived by PBKDF2-HMAC-SHA256
+(600,000 iterations). Crypto comes from a real library, the
+`cryptography` package if installed, else OpenSSL libcrypto via
+ctypes; if neither exists, keyring refuses to store secrets rather
+than invent cryptography. The passphrase comes from
+`RATTLE_KEYRING_PASSPHRASE` (or `--passphrase-env NAME`), never argv;
+secret values come from `--value-env` or stdin, never argv; `list`
+and `search` print metadata only, and `get` prints the value only
+with explicit `--show`. The daemon, `keyring serve`, claims
+`org.freedesktop.secrets` on the session bus and speaks the Secret
+Service API (OpenSession plain, SearchItems, CreateItem, GetSecrets,
+Delete, ReadAlias, Lock/Unlock, Properties, Introspect) over a
+pure-Python D-Bus wire implementation, so it needs neither
+gnome-keyring nor dbus-python:
+
+```sh
+export RATTLE_KEYRING_PASSPHRASE='...'   # from your secret manager
+rattle-kit keyring init
+dbus-run-session -- rattle-kit keyring serve   # or inside your session
+```
+
+The default collection is prompt-less and unlocked once the daemon
+starts with the passphrase; that is the point on a headless box, and
+also the limit: any process that can reach your session bus can read
+secrets while the daemon runs, the plain session algorithm has no
+transport encryption beyond the local unix socket, and a weak
+passphrase is still guessable offline against the vault file. Local
+developer keyring, not an HSM, not audited.
+
 Run `rattle-kit <subcommand> --help` for each tool's full options.
 The standalone repos (rattle-ensures, rattle-gate, rattle-review,
 rattle-scan) remain available if you want just one piece.
@@ -329,6 +365,8 @@ rattle-kit classify route "<task>" --json    # cheapest sufficient tier, with re
 rattle-kit lemma graph contracts/ --json     # exit 0 acyclic+resolved, 1 cycle/missing, 2 bad path
 rattle-kit lemma suggest contracts/auth.md --json  # ranked seed lemmas + reasons + bullet to add
 rattle-kit lemma check contracts/auth.md --json    # exit 0 no gaps, 1 LK001/LK002 findings, 2 bad path
+rattle-kit keyring list --json                      # metadata only, never values; passphrase from env
+rattle-kit keyring serve --json                     # daemon info; bare `serve` claims org.freedesktop.secrets
 ```
 
 Falsify before you prove, never weaken a contract silently, and
