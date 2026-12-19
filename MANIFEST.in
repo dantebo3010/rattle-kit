@@ -1,0 +1,10 @@
+include README.md LICENSE pyproject.toml
+recursive-include rattle_kit/data *
+recursive-include rattle_kit/templates *.md
+recursive-include examples *
+recursive-include editors *
+include action.yml
+global-exclude *.pyc
+global-exclude __pycache__
+prune dist
+prune build

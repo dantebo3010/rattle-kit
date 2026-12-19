@@ -14,6 +14,7 @@ Dual protocol support, implemented by hand, no SDK:
 """
 
 import json
+import os
 import sys
 
 from . import __version__
@@ -21,6 +22,7 @@ from .checker import check_contract
 from .family import BRIEF, FAMILY
 from .templates import TEMPLATES, get_template
 from ..slicing import edit_contract, slice_contract
+from ..swarm import LEDGER_DIR, Ledger, SwarmError
 
 PROTOCOL_VERSION = "2024-11-05"  # legacy, handshake-based
 CURRENT_PROTOCOL_VERSION = "2026-07-28"  # stateless, discover-based
@@ -103,7 +105,106 @@ TOOLS = [
             "required": ["markdown", "section", "new_body"],
         },
     },
+    {
+        "name": "swarm_list",
+        "description": "Async tasks: list swarm ledger tasks (optionally "
+                       "by status) so a harness or worker can poll for "
+                       "work. Read-only; no lease needed.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string",
+                           "enum": ["open", "claimed", "completed",
+                                    "failed"]},
+                "ledger": {"type": "string",
+                           "description": "Ledger directory; default "
+                                          "$RATTLE_SWARM_DIR or "
+                                          ".rattle-swarm."},
+            },
+        },
+    },
+    {
+        "name": "swarm_claim",
+        "description": "Async tasks: claim one swarm task. Requires a "
+                       "capability lease token (from `rattle-kit swarm "
+                       "lease issue`) granting swarm:claim, bound to "
+                       "this task or unbound. Contract pin is checked; "
+                       "a changed contract refuses the claim.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "agent": {"type": "string"},
+                "model": {"type": "string"},
+                "lease_token": {"type": "string",
+                                "description": "Capability lease token; "
+                                               "never log or commit it."},
+                "ledger": {"type": "string"},
+            },
+            "required": ["task_id", "agent", "lease_token"],
+        },
+    },
+    {
+        "name": "swarm_complete",
+        "description": "Async tasks: complete a claimed swarm task with "
+                       "evidence file paths or SHA-256 digests. "
+                       "Requires a lease token granting swarm:complete. "
+                       "Prose 'done' is not evidence; tasks that "
+                       "declare evidence_required refuse empty evidence.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "lease_token": {"type": "string"},
+                "evidence": {"type": "array",
+                             "items": {"type": "string"}},
+                "spend_tokens": {"type": "integer"},
+                "spend_seconds": {"type": "integer"},
+                "note": {"type": "string"},
+                "ledger": {"type": "string"},
+            },
+            "required": ["task_id", "lease_token"],
+        },
+    },
 ]
+
+
+def _ledger(arguments):
+    return Ledger(arguments.get("ledger")
+                  or os.environ.get("RATTLE_SWARM_DIR")
+                  or LEDGER_DIR)
+
+
+def _swarm_error(exc):
+    payload = {"ok": False, "error": str(exc)}
+    fix = getattr(exc, "fix", "")
+    if fix:
+        payload["fix"] = fix
+    return _text_result(json.dumps(payload, indent=2), is_error=True)
+
+
+def _lease_gate(ledger, arguments, scope):
+    """Return an error result, or None when the lease authorizes."""
+    token = str(arguments.get("lease_token") or "")
+    if not token:
+        return _text_result(json.dumps({
+            "ok": False,
+            "error": f"{scope} requires a capability lease token",
+            "fix": "harness issues one: rattle-kit swarm lease issue "
+                   f"--scope {scope} --subject <agent> "
+                   "--task <task_id>; pass it as lease_token, never "
+                   "log or commit it"}, indent=2), is_error=True)
+    check = ledger.lease_check(token, required_scope=scope,
+                               task_id=arguments.get("task_id"))
+    if not check["ok"]:
+        return _text_result(json.dumps({
+            "ok": False,
+            "error": "lease check failed: "
+                     + "; ".join(check["problems"]),
+            "fix": "ask the harness for a fresh lease granting "
+                   f"{scope} for this task; expired or revoked "
+                   "leases never authorize"}, indent=2), is_error=True)
+    return None
 
 
 def _text_result(text, is_error=False):
@@ -136,6 +237,42 @@ def call_tool(name, arguments):
         return _text_result(json.dumps(result, indent=2))
     if name == "list_family":
         return _text_result(json.dumps(FAMILY, indent=2))
+    if name in ("swarm_list", "swarm_claim", "swarm_complete"):
+        ledger = _ledger(arguments)
+        try:
+            if name == "swarm_list":
+                result = ledger.list_tasks(
+                    status=arguments.get("status") or None)
+                return _text_result(json.dumps(
+                    {"ok": True, **result}, indent=2))
+            scope = ("swarm:claim" if name == "swarm_claim"
+                     else "swarm:complete")
+            denied = _lease_gate(ledger, arguments, scope)
+            if denied is not None:
+                return denied
+            if name == "swarm_claim":
+                result = ledger.claim(
+                    str(arguments.get("task_id", "")),
+                    str(arguments.get("agent", "")),
+                    model=arguments.get("model") or None)
+            else:
+                evidence = arguments.get("evidence") or []
+                if not isinstance(evidence, list):
+                    return _text_result(json.dumps({
+                        "ok": False,
+                        "error": "evidence must be an array of file "
+                                 "paths or SHA-256 digests"},
+                        indent=2), is_error=True)
+                result = ledger.complete(
+                    str(arguments.get("task_id", "")),
+                    evidence=[str(e) for e in evidence],
+                    spend_tokens=arguments.get("spend_tokens"),
+                    spend_seconds=arguments.get("spend_seconds"),
+                    note=arguments.get("note") or None)
+            return _text_result(json.dumps(
+                {"ok": True, **result}, indent=2))
+        except SwarmError as exc:
+            return _swarm_error(exc)
     return None  # unknown tool -> JSON-RPC error
 
 
@@ -202,7 +339,10 @@ def handle(request):
             "instructions": (
                 "Contract-first tools for Rattle: get_contract_template, "
                 "check_contract, brief_agent, list_family, slice_contract, "
-                "edit_contract. Stateless: "
+                "edit_contract, and async swarm tasks swarm_list, "
+                "swarm_claim, swarm_complete (claim/complete need a "
+                "capability lease token granting swarm:claim / "
+                "swarm:complete). Stateless: "
                 "send _meta with "
                 f"{META_PROTOCOL_VERSION}={CURRENT_PROTOCOL_VERSION} "
                 "on every request; no initialize handshake."),

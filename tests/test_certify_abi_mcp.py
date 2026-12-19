@@ -247,7 +247,9 @@ class TestMcpVendored(unittest.TestCase):
         self.assertEqual({t["name"] for t in tools},
                          {"get_contract_template", "check_contract",
                           "brief_agent", "list_family",
-                          "slice_contract", "edit_contract"})
+                          "slice_contract", "edit_contract",
+                          "swarm_list", "swarm_claim",
+                          "swarm_complete"})
         self.assertIn("## Requires",
                       responses[2]["result"]["content"][0]["text"])
         check = json.loads(responses[3]["result"]["content"][0]["text"])

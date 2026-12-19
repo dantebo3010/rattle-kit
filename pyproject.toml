@@ -4,16 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rattle-kit"
-version = "0.17.0"
-description = "Scaffold and check contract-first Rattle projects: agent brief, contract templates for real security boundaries, structural checks."
+version = "0.18.0"
+description = "Contract-first developer and agent toolchain around Anthropic's Rattle: contracts, gate, lint, fuzz, oracle counterexamples, proof certificates, MCP, swarm ledger, keyring."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-keywords = ["rattle", "formal-verification", "contracts", "security", "ai-agents"]
+authors = [
+    { name = "Gurvir Singh" },
+]
+keywords = ["rattle", "formal-verification", "contracts", "security", "ai-agents", "mcp", "swarm"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Topic :: Security",
+    "Topic :: Software Development :: Quality Assurance",
     "Topic :: Software Development :: Testing",
 ]
 
@@ -22,6 +34,9 @@ rattle-kit = "rattle_kit.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/gsing120/rattle-kit"
+Repository = "https://github.com/gsing120/rattle-kit"
+Issues = "https://github.com/gsing120/rattle-kit/issues"
+Releases = "https://github.com/gsing120/rattle-kit/releases"
 Rattle = "https://github.com/anthropics/rattle"
 
 [tool.setuptools.packages.find]

@@ -52,7 +52,7 @@ rattle-kit toolchain check       # platform, tools, exact fix commands
 rattle-kit toolchain install --dry-run   # pinned install plan, no downloads
 rattle-kit certify issue contract.md --evidence tested=results.json --output cert.json
 rattle-kit certify verify cert.json      # recompute hashes, fail on tampering
-rattle-kit abi spec.json --out dropin/   # C-ABI scaffold: header, guards, reference
+rattle-kit abi spec.json --out dropin/   # C-ABI scaffold: header, C11 stub, guards, reference
 rattle-kit mcp                           # MCP server for coding agents (stdio)
 rattle-kit fmt contracts/                # canonical contract layout, idempotent
 rattle-kit fmt contracts/ --check        # exit 1 + diff summary if not canonical
@@ -187,10 +187,18 @@ certificate says so itself. Example in `examples/certify/`.
 `abi` generates a C-ABI drop-in scaffold from a spec JSON naming
 functions, types, and preconditions: a C header with declarations,
 documented preconditions, and a synthesized
-`<fn>_preconditions_hold` boundary guard per function; a Python
-reference stub that checks preconditions at runtime before raising
-`NotImplementedError`; and a README with the drop-in path. Output
-is deterministic, same spec byte-identical files. Honest limit: a
+`<fn>_preconditions_hold` boundary guard per function; a compilable
+C11 implementation stub (`<name>.c`, v0.18.0) where guard failure
+records `<NAME>_ERR_PRECONDITION` in a thread-local slot read by
+`<name>_last_error()` and returns the return type's error sentinel
+(negative signed, 0 unsigned/bool, NULL pointer) before touching
+outputs, and passing the guard reaches a TODO body recording
+`<NAME>_ERR_NOT_IMPLEMENTED` with the same sentinel, so the stub
+never fakes a result; a Python reference stub that checks
+preconditions at runtime before raising `NotImplementedError`; and
+a README with the drop-in path. Output is deterministic, same
+spec byte-identical files. Compile check:
+`cc -std=c11 -Wall -Wextra -Werror -c <name>.c`. Honest limit: a
 scaffold, not a compiled verified binary. Until a Rattle backend
 emits C-ABI objects, the guard and reference checks are the
 contract made executable at the boundary. Example spec, a varint
@@ -199,7 +207,15 @@ decoder, in `examples/abi/`.
 `mcp` is the rattle-mcp server vendored in: dependency-free MCP
 over stdio (JSON-RPC 2.0, implemented by hand) giving coding
 agents contract templates, a contract checker, the contract-first
-brief, and the family list mid-task. It speaks both protocol
+brief, the family list, contract slicing/editing, and async swarm
+tasks mid-task: `swarm_list` polls the ledger (read-only),
+`swarm_claim` and `swarm_complete` move a task only with a
+capability lease token granting `swarm:claim` / `swarm:complete`
+(bound to the task or unbound; expired, revoked, wrong-scope, or
+wrong-task leases are refused with the reason), and completion
+still requires evidence hashes where the task declares them. The
+ledger directory comes from the `ledger` argument,
+`$RATTLE_SWARM_DIR`, or `.rattle-swarm`. It speaks both protocol
 revisions, so old and new clients both work:
 
 - Current `2026-07-28`, stateless: no `initialize` handshake, no
@@ -478,6 +494,14 @@ reasons, excerpts, the exact dependency bullet, and the dependency
 closure in load order, so a harness checks the lemma cache before
 spending model or solver tokens. Ranking is heuristic; read the
 lemma before depending on it.
+
+v0.18.0: MCP async tasks (`swarm_list`/`swarm_claim`/
+`swarm_complete` with lease check, both protocol revisions), the
+C11 backend slice above, and registry prep: full `pyproject.toml`
+metadata (authors, classifiers, project URLs), `MANIFEST.in`, and
+locally built sdist + wheel verified to carry the data templates
+and conformance fixtures. Nothing is published to PyPI yet;
+publishing is a separate, explicit step.
 
 Falsify before you prove, never weaken a contract silently, and
 treat exit 1 as "read the findings", not "retry blindly".
