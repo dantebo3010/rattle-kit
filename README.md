@@ -47,6 +47,9 @@ rattle-kit bench bench.json      # speed, but only after outputs match
 rattle-kit doctor                # is this machine/repo ready?
 rattle-kit scene init myscene    # contract-first Blender scene spec
 rattle-kit render myscene/scene.json --samples 128 --denoise
+rattle-kit fuzz run spec.json    # falsify the contract before proving it
+rattle-kit toolchain check       # platform, tools, exact fix commands
+rattle-kit toolchain install --dry-run   # pinned install plan, no downloads
 ```
 
 `bench` compares implementations of the same spec, the way the
@@ -84,9 +87,51 @@ is on PATH (usually not, and that is expected; see limits). Each
 check is pass/warn/fail with a fix hint; exit 1 only on failures,
 `--json` for agents and CI.
 
+`fuzz` is falsify-before-prove: property/fuzz tests generated from a
+contract spec (JSON or TOML), run with a fixed seed, exact
+counterexample inputs when an invariant breaks. `fuzz gen` writes a
+standalone test file that imports nothing from rattle-kit. Examples
+(money conservation, token-expiry boundary, parser never crashes) in
+`examples/fuzz/`. Run it before proof search: an agent proving a
+false contract burns tokens for nothing.
+
+`toolchain check` reports platform, arch, Python, git, gh (auth by
+exit code only), Blender, and Rattle compiler presence, with the
+exact fix command for every gap, in human or `--json` form.
+`toolchain install --dry-run` prints the pinned install plan for
+this platform: what would be fetched, from where, and how to verify
+it (pin the cloned commit, `sha256sum` any archive). It downloads
+nothing without `--yes`, and with `--yes` the only fetch is a git
+clone of the Rattle repository documented above; no unknown
+binaries, ever. The compiler itself stays what it is: research
+preview, x86-64 Linux only, hours to build.
+
 Run `rattle-kit <subcommand> --help` for each tool's full options.
 The standalone repos (rattle-ensures, rattle-gate, rattle-review,
 rattle-scan) remain available if you want just one piece.
+
+## For agents (AGENTS.md)
+
+Every subcommand supports `--json`. Errors exit non-zero with a
+one-line `fix:` hint. Run in this order:
+
+```sh
+rattle-kit toolchain check --json   # exit 0 ready, 1 core tool missing
+rattle-kit init my-project          # exit 0 scaffolded, 1 already exists
+rattle-kit check my-project --json  # exit 0 structure ok, 1 findings, 2 bad path
+rattle-kit scan contracts/ --json   # exit 0 strong enough, 1 weak contracts
+rattle-kit fuzz run spec.json --json  # exit 0 holds, 1 counterexample, 2 bad spec
+rattle-kit ensures scan src/ --json # contract coverage report
+rattle-kit gate --json              # exit 0 evidence present, 1 sensitive change bare
+rattle-kit review --base main --json  # exit 0 no weakening, 1 weakening found
+rattle-kit bench bench.json --json  # exit 0 outputs match, 1 mismatch, 2 bad config
+rattle-kit doctor --json            # exit 0 no failures, 1 blocking failure
+rattle-kit scene check scene.json --json  # exit 0 spec ok, 1 errors, 2 bad spec
+rattle-kit render scene.json --json # exit 0 rendered, 1 failed, 3 no Blender
+```
+
+Falsify before you prove, never weaken a contract silently, and
+treat exit 1 as "read the findings", not "retry blindly".
 
 `init` creates:
 

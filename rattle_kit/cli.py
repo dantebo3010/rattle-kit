@@ -40,7 +40,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
 def _cmd_check(args: argparse.Namespace) -> int:
     root = Path(args.directory)
     if not root.exists():
-        print(f"rattle-kit: {root} does not exist", file=sys.stderr)
+        print(f"rattle-kit: {root} does not exist\nfix: rattle-kit init {root}", file=sys.stderr)
         return 2
     result = check(root)
     if args.json:
@@ -67,7 +67,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
             config, config_path.resolve().parent, repeats_override=args.repeats
         )
     except BenchError as exc:
-        print(f"rattle-kit bench: {exc}", file=sys.stderr)
+        print(f"rattle-kit bench: {exc}\nfix: check the config path and schema in examples/bench/", file=sys.stderr)
         return 2
     if args.json:
         print(json.dumps(report, indent=2))
@@ -81,7 +81,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
     root = Path(args.directory)
     if not root.exists():
-        print(f"rattle-kit doctor: {root} does not exist", file=sys.stderr)
+        print(f"rattle-kit doctor: {root} does not exist\nfix: pass an existing directory, or rattle-kit init {root}", file=sys.stderr)
         return 2
     checks = run_checks(root)
     fails = sum(1 for c in checks if c["status"] == "fail")
@@ -186,7 +186,49 @@ def _cmd_render(args) -> int:
     return {"rendered": 0, "blender-missing": 3, "failed": 1}[report["status"]]
 
 
-_DELEGATED = ("ensures", "gate", "review", "scan")
+def _cmd_toolchain_check(args) -> int:
+    from .toolchain import check_toolchain, format_check
+
+    report = check_toolchain()
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_check(report))
+    missing_core = any(
+        not t["present"] for t in report["tools"] if t["name"] in ("python", "git")
+    )
+    return 1 if missing_core else 0
+
+
+def _cmd_toolchain_install(args) -> int:
+    from .toolchain import (check_toolchain, execute_install, format_plan,
+                            install_plan)
+
+    plan = install_plan(check_toolchain(), dest=args.dest)
+    if args.dry_run:
+        print(json.dumps(plan, indent=2) if args.json else format_plan(plan))
+        return 0
+    if not args.yes:
+        print(json.dumps(plan, indent=2) if args.json else format_plan(plan))
+        print("rattle-kit toolchain: nothing downloaded. "
+              "Re-run with --yes to perform only the documented git clone.",
+              file=sys.stderr)
+        return 1
+    result = execute_install(plan)
+    if args.json:
+        print(json.dumps({"plan": plan, "result": result}, indent=2))
+    else:
+        print(format_plan(plan))
+        print(f"rattle-kit toolchain: {result['action']}"
+              + (f" at {result.get('dest')}, pinned commit {result.get('pinned_commit')}"
+                 if result["ok"] and result.get("pinned_commit") else ""))
+        if not result["ok"]:
+            print(f"rattle-kit toolchain: {result.get('error', '')}", file=sys.stderr)
+            print(f"fix: {result.get('fix', '')}", file=sys.stderr)
+    return 0 if result["ok"] else 1
+
+
+_DELEGATED = ("ensures", "gate", "review", "scan", "fuzz")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -261,6 +303,24 @@ def main(argv: list[str] | None = None) -> int:
     p_render.add_argument("--json", action="store_true")
     p_render.set_defaults(func=_cmd_render)
 
+
+    p_tc = sub.add_parser(
+        "toolchain", help="check platform/tools, print pinned install plan"
+    )
+    tc_sub = p_tc.add_subparsers(dest="toolchain_command", required=True)
+    p_tcc = tc_sub.add_parser("check", help="platform, arch, tools, exact fix commands")
+    p_tcc.add_argument("--json", action="store_true", help="machine-readable output")
+    p_tcc.set_defaults(func=_cmd_toolchain_check)
+    p_tci = tc_sub.add_parser(
+        "install", help="pinned install plan; downloads nothing without --yes"
+    )
+    p_tci.add_argument("--dry-run", action="store_true", help="print plan only")
+    p_tci.add_argument("--yes", action="store_true",
+                       help="perform only the documented git clone of anthropics/rattle")
+    p_tci.add_argument("--dest", default="rattle", help="clone destination (default: rattle)")
+    p_tci.add_argument("--json", action="store_true", help="machine-readable output")
+    p_tci.set_defaults(func=_cmd_toolchain_install)
+
     # Vendored sibling tools, one toolchain: each delegates to the
     # subpackage copied from its standalone repo (same author, MIT),
     # so rattle-kit is self-contained with no extra installs.
@@ -269,6 +329,7 @@ def main(argv: list[str] | None = None) -> int:
         ("gate", "CI gate: no sensitive change without evidence (rattle-gate)"),
         ("review", "flag contract weakening in a git diff (rattle-review)"),
         ("scan", "find weak or trivial contracts (rattle-scan)"),
+        ("fuzz", "falsify contracts before proving them (rattle-fuzz)"),
     ):
         p = sub.add_parser(name, help=help_text, add_help=False)
         p.add_argument("rest", nargs=argparse.REMAINDER)
@@ -286,6 +347,8 @@ def _make_delegate(name: str):
             from .gate.cli import main as tool_main
         elif name == "review":
             from .review.cli import main as tool_main
+        elif name == "fuzz":
+            from .fuzz.cli import main as tool_main
         else:
             from .scan.cli import main as tool_main
         return tool_main(args.rest)

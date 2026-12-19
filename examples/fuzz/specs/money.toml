@@ -1,0 +1,31 @@
+# Same contract as money.json, in TOML (Python 3.11+).
+name = "money_transfer"
+target = "examples.fuzz.money:transfer"
+seed = 1234
+cases = 500
+requires = ["balance >= 0"]
+allow_exceptions = ["ValueError"]
+
+[[args]]
+name = "balance"
+type = "int"
+min = 0
+max = 100000
+
+[[args]]
+name = "amount"
+type = "int"
+min = -100000
+max = 200000
+
+[[invariants]]
+name = "conservation"
+expr = "result + amount == balance"
+
+[[invariants]]
+name = "no_overdraft"
+expr = "result >= 0"
+
+[[invariants]]
+name = "no_creation"
+expr = "result <= balance"
