@@ -318,6 +318,120 @@ def _cmd_abi(args) -> int:
     return 0
 
 
+def _cmd_fmt(args) -> int:
+    from .contractfmt import format_path
+    path = Path(args.path)
+    if not path.exists():
+        print(f"rattle-kit fmt: {path} does not exist\nfix: pass a contract file or directory", file=sys.stderr)
+        return 2
+    report = format_path(path, check=args.check)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    elif report["changed"] == 0:
+        print("rattle-kit fmt: already canonical")
+    else:
+        for f in report["files"]:
+            if f["changed"]:
+                d = f["diff"]
+                print(f"{'would reformat' if args.check else 'reformatted'} {f['file']} "
+                      f"(+{d['lines_added']}/-{d['lines_removed']} lines)")
+        if args.check:
+            print("fix: rattle-kit fmt <path> to apply")
+    return 0 if report["ok"] else 1
+
+
+def _cmd_lint(args) -> int:
+    from .contractlint import lint_path
+    path = Path(args.path)
+    if not path.exists():
+        print(f"rattle-kit lint: {path} does not exist\nfix: pass a contract file or directory", file=sys.stderr)
+        return 2
+    report = lint_path(path)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    elif report["ok"]:
+        print(f"rattle-kit lint: OK, {report['files_linted']} file(s), no diagnostics. Heuristic only; nothing proved.")
+    else:
+        for d in report["diagnostics"]:
+            print(f"{d['file']}:{d['line']} [{d['severity'].upper()}] {d['code']} {d['rule']}: {d['message']}")
+            print(f"  fix: {d['fix']}")
+        print(f"rattle-kit lint: {report['errors']} error(s), {report['warnings']} warning(s)")
+    return 0 if report["ok"] else 1
+
+
+def _pkg_registry(args):
+    return Path(args.registry) if getattr(args, "registry", None) else None
+
+
+def _cmd_pkg_init(args) -> int:
+    from .pkg import PkgError, init_registry
+    try:
+        report = init_registry(Path(args.directory), seed=not args.no_seed)
+    except PkgError as exc:
+        print(f"rattle-kit pkg: {exc}\nfix: choose a fresh directory", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"rattle-kit pkg: registry at {report['registry']} "
+              f"({report['seeded']} seed template(s) registered)")
+    return 0
+
+
+def _cmd_pkg_add(args) -> int:
+    from .pkg import PkgError, add_package
+    try:
+        report = add_package(Path(args.registry), Path(args.path),
+                             args.name, args.version)
+    except PkgError as exc:
+        print(f"rattle-kit pkg: {exc}", file=sys.stderr)
+        print("fix: rattle-kit pkg init <dir>, then pkg add --registry <dir> <file>", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        e = report["entry"]
+        print(f"rattle-kit pkg: {'registered' if report['added'] else 'already registered'} "
+              f"{e['name']} {e['version']} sha256:{e['sha256'][:12]}... "
+              f"({len(e['claims'])} claim(s))")
+    return 0
+
+
+def _cmd_pkg_list(args) -> int:
+    from .pkg import PkgError, list_packages
+    try:
+        report = list_packages(_pkg_registry(args), getattr(args, "query", None))
+    except PkgError as exc:
+        print(f"rattle-kit pkg: {exc}\nfix: rattle-kit pkg init <dir>", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for e in report["packages"]:
+            print(f"{e['name']} {e['version']} sha256:{e['sha256'][:12]}... "
+                  f"{len(e['claims'])} claim(s)")
+        print(f"rattle-kit pkg: {report['count']} package(s) in {report['registry']}")
+    return 0
+
+
+def _cmd_pkg_verify(args) -> int:
+    from .pkg import PkgError, verify_registry
+    try:
+        report = verify_registry(_pkg_registry(args))
+    except PkgError as exc:
+        print(f"rattle-kit pkg: {exc}\nfix: rattle-kit pkg init <dir>", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    elif report["ok"]:
+        print(f"rattle-kit pkg: OK, {report['checked']} package(s) match registered hashes")
+    else:
+        for f in report["findings"]:
+            print(f"[ERROR] {f['name']} {f['code']}: {f['message']}")
+        print("fix: restore the registered file or register a new version; never edit in place")
+    return 0 if report["ok"] else 1
+
+
 _DELEGATED = ("ensures", "gate", "review", "scan", "fuzz", "mcp")
 
 
@@ -449,6 +563,47 @@ def main(argv: list[str] | None = None) -> int:
     p_abi.add_argument("--force", action="store_true", help="overwrite generated files")
     p_abi.add_argument("--json", action="store_true", help="machine-readable output")
     p_abi.set_defaults(func=_cmd_abi)
+
+
+    p_fmt = sub.add_parser("fmt", help="canonical formatter for contract markdown")
+    p_fmt.add_argument("path", nargs="?", default=".", help="contract file or directory (default: .)")
+    p_fmt.add_argument("--check", action="store_true", help="exit 1 listing files that would change")
+    p_fmt.add_argument("--json", action="store_true", help="machine-readable output")
+    p_fmt.set_defaults(func=_cmd_fmt)
+
+    p_lint = sub.add_parser("lint", help="contract linter, diagnostics with agent-applicable fixes")
+    p_lint.add_argument("path", nargs="?", default=".", help="contract file or directory (default: .)")
+    p_lint.add_argument("--json", action="store_true", help="machine-readable output")
+    p_lint.set_defaults(func=_cmd_lint)
+
+    p_pkg = sub.add_parser("pkg", help="local package/lemma registry, content-addressed, offline")
+    pkg_sub = p_pkg.add_subparsers(dest="pkg_command", required=True)
+    p_pi = pkg_sub.add_parser("init", help="create a registry, seeded with the template library")
+    p_pi.add_argument("directory", nargs="?", default=".")
+    p_pi.add_argument("--no-seed", action="store_true", help="start empty")
+    p_pi.add_argument("--json", action="store_true", help="machine-readable output")
+    p_pi.set_defaults(func=_cmd_pkg_init)
+    p_pa = pkg_sub.add_parser("add", help="register a contract/template by hash")
+    p_pa.add_argument("path", help="contract or template file to register")
+    p_pa.add_argument("--registry", default=".", help="registry directory (default: .)")
+    p_pa.add_argument("--name", default=None, help="package name (default: file stem)")
+    p_pa.add_argument("--version", default="0.1.0", help="X.Y.Z (default: 0.1.0)")
+    p_pa.add_argument("--json", action="store_true", help="machine-readable output")
+    p_pa.set_defaults(func=_cmd_pkg_add)
+    for verb, help_text in (("list", "list registered packages"),
+                            ("search", "search names and claims")):
+        p_pl = pkg_sub.add_parser(verb, help=help_text)
+        if verb == "search":
+            p_pl.add_argument("query")
+        p_pl.add_argument("--registry", default=None,
+                          help="registry directory (default: shipped seed library)")
+        p_pl.add_argument("--json", action="store_true", help="machine-readable output")
+        p_pl.set_defaults(func=_cmd_pkg_list)
+    p_pv = pkg_sub.add_parser("verify", help="recompute hashes, fail on tampering")
+    p_pv.add_argument("--registry", default=None,
+                      help="registry directory (default: shipped seed library)")
+    p_pv.add_argument("--json", action="store_true", help="machine-readable output")
+    p_pv.set_defaults(func=_cmd_pkg_verify)
 
     # Vendored sibling tools, one toolchain: each delegates to the
     # subpackage copied from its standalone repo (same author, MIT),

@@ -54,6 +54,12 @@ rattle-kit certify issue contract.md --evidence tested=results.json --output cer
 rattle-kit certify verify cert.json      # recompute hashes, fail on tampering
 rattle-kit abi spec.json --out dropin/   # C-ABI scaffold: header, guards, reference
 rattle-kit mcp                           # MCP server for coding agents (stdio)
+rattle-kit fmt contracts/                # canonical contract layout, idempotent
+rattle-kit fmt contracts/ --check        # exit 1 + diff summary if not canonical
+rattle-kit lint contracts/               # diagnostics with agent-applicable fixes
+rattle-kit pkg list                      # shipped seed lemma/template library
+rattle-kit pkg init registry/            # local registry, seeded, hash-pinned
+rattle-kit pkg verify --registry registry/  # recompute hashes, fail on tampering
 ```
 
 `bench` compares implementations of the same spec, the way the
@@ -171,6 +177,35 @@ command = "rattle-kit"
 args = ["mcp"]
 ```
 
+`fmt` is the zero-option canonical formatter for contract
+markdown: section order Requires, Ensures, Failure modes,
+Assumptions, What a proof must cover; canonical `##` headings;
+`-` list markers; no trailing whitespace; final newline. Content
+is never rewritten, only layout, code fences untouched, and
+formatting is idempotent. `--check` exits 1 listing files that
+would change with a diff summary, for CI.
+
+`lint` is the contract linter built for agents: every diagnostic
+carries a stable code (RK001...), severity, file, line, message,
+and a `fix` string an agent can apply without guessing. Rules:
+missing sections, trivial ensures, vague words with nothing
+checkable, TODO/admit/sorry placeholders, missing failure modes
+and rejection, ensures weaker than requires. Heuristic only; it
+never judges whether a contract is true.
+
+`pkg` is the local package/lemma registry: content-addressed,
+offline, deterministic. It ships seeded with the 12 contract
+templates (untrusted parser, auth token, money, sandbox, SQL,
+upload, rate limiter, webhook, session, password reset,
+pagination, CSV import), each registered by SHA-256 with its
+Ensures claims extracted verbatim. `pkg init` creates a local
+registry seeded from that library; `pkg add` registers a contract
+by hash (same name+version with a different hash is refused, bump
+the version); `pkg list/search` query names and claims; `pkg
+verify` recomputes every hash and fails on tampering. Honest
+limit: hashes prove the file still says what was registered, not
+that the claims are true; `certify` binds claims to evidence.
+
 Run `rattle-kit <subcommand> --help` for each tool's full options.
 The standalone repos (rattle-ensures, rattle-gate, rattle-review,
 rattle-scan) remain available if you want just one piece.
@@ -197,6 +232,10 @@ rattle-kit certify issue contract.md --evidence tested=results.json --output cer
 rattle-kit certify verify cert.json --json # exit 0 matches, 1 tampered/missing, 2 bad cert
 rattle-kit abi spec.json --out dropin/ --json # exit 0 scaffolded, 2 bad spec
 rattle-kit mcp --json               # server info; bare `mcp` serves JSON-RPC on stdio
+rattle-kit fmt contracts/ --check --json  # exit 0 canonical, 1 would change, 2 bad path
+rattle-kit lint contracts/ --json   # exit 0 clean, 1 diagnostics (each has a fix), 2 bad path
+rattle-kit pkg search parser --json # seed library; add --registry <dir> for a local one
+rattle-kit pkg verify --json        # exit 0 hashes match, 1 tampered/missing, 2 no registry
 ```
 
 Falsify before you prove, never weaken a contract silently, and

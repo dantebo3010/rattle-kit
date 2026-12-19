@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rattle-kit"
-version = "0.7.0"
+version = "0.8.0"
 description = "Scaffold and check contract-first Rattle projects: agent brief, contract templates for real security boundaries, structural checks."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -29,3 +29,4 @@ include = ["rattle_kit*"]
 
 [tool.setuptools.package-data]
 "rattle_kit.templates" = ["*.md"]
+"rattle_kit" = ["data/*.json", "data/templates/*.md"]
