@@ -340,6 +340,14 @@ def _cmd_fmt(args) -> int:
     return 0 if report["ok"] else 1
 
 
+def _classifications_for(path: Path, cache_dir, use_cache) -> list:
+    from .classify import classify_contract
+    if path.is_file():
+        return [classify_contract(path, cache_dir, use_cache)]
+    return [classify_contract(p, cache_dir, use_cache)
+            for p in sorted(path.rglob("*.md"))]
+
+
 def _cmd_lint(args) -> int:
     from .contractlint import lint_path
     path = Path(args.path)
@@ -347,6 +355,9 @@ def _cmd_lint(args) -> int:
         print(f"rattle-kit lint: {path} does not exist\nfix: pass a contract file or directory", file=sys.stderr)
         return 2
     report = lint_path(path)
+    if getattr(args, "classify", False):
+        report["classification"] = _classifications_for(
+            path, args.cache_dir, not args.no_cache)
     if args.json:
         print(json.dumps(report, indent=2))
     elif report["ok"]:
@@ -356,7 +367,48 @@ def _cmd_lint(args) -> int:
             print(f"{d['file']}:{d['line']} [{d['severity'].upper()}] {d['code']} {d['rule']}: {d['message']}")
             print(f"  fix: {d['fix']}")
         print(f"rattle-kit lint: {report['errors']} error(s), {report['warnings']} warning(s)")
+    if getattr(args, "classify", False) and not args.json:
+        for c in report["classification"]:
+            print(f"classify {c['path']}: domain={c['domain']} "
+                  f"risk={c['risk_tier']} difficulty={c['proof_difficulty']} "
+                  f"cache={'hit' if c['cache']['hit'] else 'miss'}")
     return 0 if report["ok"] else 1
+
+
+def _cmd_classify(args) -> int:
+    from .classify import (classify_contract, classify_paths,
+                           classify_route_cached, format_result, git_changed)
+    use_cache = not args.no_cache
+    try:
+        if args.classify_command == "contract":
+            path = Path(args.path)
+            if not path.is_file():
+                print(f"rattle-kit classify: {path} is not a file\n"
+                      "fix: pass a contract markdown file", file=sys.stderr)
+                return 2
+            result = classify_contract(path, args.cache_dir, use_cache)
+        elif args.classify_command == "path":
+            if not args.paths:
+                print("rattle-kit classify: no paths given\n"
+                      "fix: rattle-kit classify path src/auth.py",
+                      file=sys.stderr)
+                return 2
+            result = classify_paths(args.paths, args.cache_dir, use_cache)
+        elif args.classify_command == "diff":
+            result = classify_paths(git_changed(args.base),
+                                    args.cache_dir, use_cache)
+            result["base"] = args.base
+        else:  # route
+            result = classify_route_cached(" ".join(args.task),
+                                           args.cache_dir, use_cache)
+    except (OSError, RuntimeError) as exc:
+        print(f"rattle-kit classify: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(format_result(result))
+    return 0
 
 
 def _pkg_registry(args):
@@ -624,8 +676,42 @@ def main(argv: list[str] | None = None) -> int:
 
     p_lint = sub.add_parser("lint", help="contract linter, diagnostics with agent-applicable fixes")
     p_lint.add_argument("path", nargs="?", default=".", help="contract file or directory (default: .)")
+    p_lint.add_argument("--classify", action="store_true",
+                        help="add contract classification (domain/risk/tools) to output")
+    p_lint.add_argument("--cache-dir", default=".rattle-cache",
+                        help="classification cache directory (default: .rattle-cache)")
+    p_lint.add_argument("--no-cache", action="store_true",
+                        help="do not read or write the classification cache")
     p_lint.add_argument("--json", action="store_true", help="machine-readable output")
     p_lint.set_defaults(func=_cmd_lint)
+
+    p_cls = sub.add_parser(
+        "classify",
+        help="deterministic classifiers: contract domain/risk, path "
+             "sensitivity, cheapest sufficient task tier")
+    cls_sub = p_cls.add_subparsers(dest="classify_command", required=True)
+    for verb, help_text in (
+        ("contract", "classify a contract: domain, risk, proof difficulty, tools"),
+        ("path", "classify file paths: sensitivity, risk, required evidence"),
+        ("diff", "classify changed files in a git diff"),
+        ("route", "route a task to the cheapest sufficient model/tool tier"),
+    ):
+        p = cls_sub.add_parser(verb, help=help_text)
+        if verb == "contract":
+            p.add_argument("path", help="contract markdown file")
+        elif verb == "path":
+            p.add_argument("paths", nargs="+", help="file paths to classify")
+        elif verb == "diff":
+            p.add_argument("--base", required=True, help="git base ref")
+        else:
+            p.add_argument("task", nargs="+", help="task description")
+        p.add_argument("--cache-dir", default=".rattle-cache",
+                       help="cache directory (default: .rattle-cache)")
+        p.add_argument("--no-cache", action="store_true",
+                       help="do not read or write the cache")
+        p.add_argument("--json", action="store_true",
+                       help="machine-readable output")
+        p.set_defaults(func=_cmd_classify)
 
     p_pkg = sub.add_parser("pkg", help="local package/lemma registry, content-addressed, offline")
     pkg_sub = p_pkg.add_subparsers(dest="pkg_command", required=True)

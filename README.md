@@ -63,6 +63,11 @@ rattle-kit pkg verify --registry registry/  # recompute hashes, fail on tamperin
 rattle-kit lsp                           # language server for contract markdown (stdio)
 rattle-kit conformance                   # spec-by-tests corpus, pass/fail per case
 rattle-kit playground                    # offline contract playground page (playground.html)
+rattle-kit classify contract contracts/parser.md --json  # domain, risk, difficulty, tools
+rattle-kit classify diff --base main --json              # sensitivity + required evidence
+rattle-kit classify route "format contracts and lint" --json  # cheapest sufficient tier
+rattle-kit gate --base main --classify --json            # gate plus classification
+rattle-kit lint contracts/ --classify --json             # lint plus classification
 ```
 
 `bench` compares implementations of the same spec, the way the
@@ -233,6 +238,27 @@ still conforms; other implementations can run the same corpus
 against their equivalents. Passing specifies heuristic tool
 behaviour only and proves no contract true.
 
+`classify` is the deterministic routing layer that makes every
+other component faster and smarter about where to spend effort.
+Three heuristic classifiers, scored features with evidence listed
+per label so agents see why: `classify contract` labels a contract
+by domain (parser, auth, money, crypto, storage, network, ui,
+other), risk tier, proof-difficulty estimate, and the recommended
+tools in order; `classify path` and `classify diff` label files by
+sensitivity (the gate patterns plus workflow, dependency,
+secret-file, infra, and database categories, so at least as strict
+as `gate`), risk tier, and required evidence kinds; `classify
+route` routes a task to the cheapest sufficient tier (local-tool,
+small-model, large-model, human-review) with reasons, so
+deterministic work spends zero model tokens and irreversible work
+reaches a human first. `gate --classify` and `lint --classify` add
+the classification to their JSON output. Results are cached by
+content hash in `.rattle-cache/` with the hit reported, so repeat
+runs are near-instant: classifying 100 contracts measured 0.55s
+cold and 0.008s warm on the development machine. Honest limits:
+keyword/feature heuristics, not ML and not proof; a label says
+where to look first, never that anything is safe.
+
 Run `rattle-kit <subcommand> --help` for each tool's full options.
 The standalone repos (rattle-ensures, rattle-gate, rattle-review,
 rattle-scan) remain available if you want just one piece.
@@ -266,6 +292,9 @@ rattle-kit pkg verify --json        # exit 0 hashes match, 1 tampered/missing, 2
 rattle-kit lsp --json               # server info; bare `lsp` serves LSP on stdio
 rattle-kit conformance --json       # exit 0 corpus passes, 1 mismatch, 2 bad corpus
 rattle-kit playground --json        # exit 0 page written, 1 exists (use --force), 2 bad path
+rattle-kit classify contract contracts/parser.md --json  # domain/risk/tools + evidence, cached
+rattle-kit classify diff --base main --json  # per-file sensitivity + required evidence
+rattle-kit classify route "<task>" --json    # cheapest sufficient tier, with reasons
 ```
 
 Falsify before you prove, never weaken a contract silently, and
@@ -311,7 +340,7 @@ jobs:
         with:
           fetch-depth: 0          # so the gate base ref exists
       - id: rattle
-        uses: gsing120/rattle-kit@v0.10.0
+        uses: gsing120/rattle-kit@v0.11.0
         with:
           path: .
           contracts-path: contracts

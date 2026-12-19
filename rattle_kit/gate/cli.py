@@ -63,6 +63,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="config file (default: ./rattle-gate.toml if present)",
     )
     parser.add_argument("--json", action="store_true", help="machine-readable output")
+    parser.add_argument(
+        "--classify", action="store_true",
+        help="add per-file sensitivity classification (risk tier, "
+             "required evidence) to output",
+    )
+    parser.add_argument("--cache-dir", default=".rattle-cache",
+                        help="classification cache directory")
+    parser.add_argument("--no-cache", action="store_true",
+                        help="do not read or write the classification cache")
     return parser
 
 
@@ -97,8 +106,17 @@ def main(argv=None) -> int:
 
     result = evaluate(changed, config)
 
+    classification = None
+    if args.classify:
+        from ..classify import classify_paths
+        classification = classify_paths(changed, args.cache_dir,
+                                        not args.no_cache)
+
     if args.json:
-        print(json.dumps(result.to_dict(), indent=2))
+        report = result.to_dict()
+        if classification is not None:
+            report["classification"] = classification
+        print(json.dumps(report, indent=2))
     else:
         if result.sensitive:
             print("Sensitive files changed:")
@@ -111,6 +129,11 @@ def main(argv=None) -> int:
         print(result.message)
         if not result.passed:
             print(EVIDENCE_HINT)
+        if classification is not None:
+            print(f"classify: overall risk={classification['risk_tier']}, "
+                  f"required evidence: "
+                  f"{', '.join(classification['required_evidence']) or 'none'} "
+                  f"(cache {'hit' if classification['cache']['hit'] else 'miss'})")
 
     return 0 if result.passed else 1
 
