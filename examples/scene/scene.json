@@ -1,0 +1,96 @@
+{
+  "name": "fallen-star",
+  "seed": 42,
+  "render": {
+    "engine": "cycles",
+    "resolution": [
+      640,
+      360
+    ],
+    "samples": 32,
+    "denoising": false,
+    "colour_management": "AgX",
+    "output": "frame.png"
+  },
+  "camera": {
+    "location": [
+      3.0,
+      -4.0,
+      2.5
+    ],
+    "rotation_degrees": [
+      65.0,
+      0.0,
+      37.0
+    ],
+    "focal_length": 50.0
+  },
+  "lights": [
+    {
+      "name": "Sun",
+      "type": "sun",
+      "location": [
+        5.0,
+        -5.0,
+        10.0
+      ],
+      "energy": 3.0,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  ],
+  "materials": {
+    "StarGlow": {
+      "base_color": [
+        1.0,
+        0.85,
+        0.4,
+        1.0
+      ],
+      "roughness": 0.4,
+      "emission_color": [
+        1.0,
+        0.75,
+        0.25,
+        1.0
+      ],
+      "emission_strength": 2.0
+    },
+    "Snow": {
+      "base_color": [
+        0.95,
+        0.97,
+        1.0,
+        1.0
+      ],
+      "roughness": 0.9
+    }
+  },
+  "objects": [
+    {
+      "name": "Star",
+      "type": "sphere",
+      "radius": 0.5,
+      "location": [
+        0.0,
+        0.0,
+        0.5
+      ],
+      "material": "StarGlow"
+    },
+    {
+      "name": "Snow",
+      "type": "plane",
+      "size": 10.0,
+      "location": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "material": "Snow"
+    }
+  ]
+}

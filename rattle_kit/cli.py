@@ -101,6 +101,91 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 1 if fails else 0
 
 
+def _cmd_scene_init(args) -> int:
+    from .scene import scaffold_scene
+    target = Path(args.directory)
+    try:
+        created = scaffold_scene(target, force=args.force)
+    except FileExistsError as exc:
+        print(f"rattle-kit scene: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"root": str(target), "created": [str(x) for x in created]}, indent=2))
+    else:
+        print(f"rattle-kit scene: scaffolded {target}")
+        for x in created:
+            print(f"  {x}")
+        print("Next: edit scene.json, then rattle-kit scene check, then rattle-kit render.")
+    return 0
+
+
+def _cmd_scene_check(args) -> int:
+    from .scene import SceneError, load_scene, validate_scene
+    path = Path(args.scene)
+    try:
+        spec = load_scene(path)
+    except SceneError as exc:
+        print(f"rattle-kit scene: {exc}", file=sys.stderr)
+        return 2
+    findings = validate_scene(spec, path.resolve().parent)
+    errors = [f for f in findings if f["severity"] == "error"]
+    if args.json:
+        print(json.dumps({"scene": str(path), "ok": not errors, "findings": findings}, indent=2))
+    elif not findings:
+        print(f"rattle-kit scene: OK, {path} satisfies the scene contract rules. Spec only; no image checked.")
+    else:
+        for f in findings:
+            print(f"[{f['severity'].upper()}] {f['path']} {f['code']}: {f['message']}")
+        print(f"rattle-kit scene: {len(errors)} error(s)")
+    return 1 if errors else 0
+
+
+def _parse_resolution(text):
+    try:
+        w, h = text.lower().split("x")
+        return [int(w), int(h)]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"resolution must look like 640x360, got {text!r}")
+
+
+def _cmd_render(args) -> int:
+    from .scene import SceneError, apply_overrides, load_scene, run_render, validate_scene
+    path = Path(args.scene)
+    try:
+        spec = load_scene(path)
+    except SceneError as exc:
+        print(f"rattle-kit render: {exc}", file=sys.stderr)
+        return 2
+    spec = apply_overrides(spec, samples=args.samples, resolution=args.resolution,
+                           seed=args.seed, denoising=args.denoising, engine=args.engine)
+    findings = [f for f in validate_scene(spec, path.resolve().parent)
+                if f["severity"] == "error"]
+    if findings:
+        for f in findings:
+            print(f"[ERROR] {f['path']} {f['code']}: {f['message']}", file=sys.stderr)
+        print("rattle-kit render: spec fails scene check; not rendering", file=sys.stderr)
+        return 1
+    scene_dir = path.resolve().parent
+    output = Path(args.output) if args.output else scene_dir / spec.get("render", {}).get("output", "frame.png")
+    if not output.is_absolute():
+        output = (Path.cwd() / output).resolve() if args.output else output.resolve()
+    script_path = Path(args.script_out).resolve() if args.script_out else scene_dir / "blender_scene.py"
+    report = run_render(spec, scene_dir, output, script_path)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    elif report["status"] == "rendered":
+        print(f"rattle-kit render: {output} {report['png_dimensions'][0]}x{report['png_dimensions'][1]} "
+              f"in {report['render_seconds']}s (seed {report['seed']}, {report['engine']}, {report['samples']} samples)")
+    elif report["status"] == "blender-missing":
+        print(f"rattle-kit render: blender not on PATH, script written to {script_path}")
+        print(f"Run it yourself: {report['run_it_yourself']}")
+    else:
+        print(f"rattle-kit render: failed. {report.get('error', 'see blender output')}", file=sys.stderr)
+        if report.get("blender_tail"):
+            print(report["blender_tail"], file=sys.stderr)
+    return {"rendered": 0, "blender-missing": 3, "failed": 1}[report["status"]]
+
+
 _DELEGATED = ("ensures", "gate", "review", "scan")
 
 
@@ -149,6 +234,32 @@ def main(argv: list[str] | None = None) -> int:
     p_doctor.add_argument("directory", nargs="?", default=".", help="project directory (default: .)")
     p_doctor.add_argument("--json", action="store_true", help="machine-readable output")
     p_doctor.set_defaults(func=_cmd_doctor)
+
+
+    p_scene = sub.add_parser("scene", help="contract-first Blender scene specs")
+    scene_sub = p_scene.add_subparsers(dest="scene_command", required=True)
+    p_si = scene_sub.add_parser("init", help="scaffold scene.json + scene-contract.md")
+    p_si.add_argument("directory")
+    p_si.add_argument("--force", action="store_true")
+    p_si.add_argument("--json", action="store_true")
+    p_si.set_defaults(func=_cmd_scene_init)
+    p_sc = scene_sub.add_parser("check", help="validate a scene spec against contract rules")
+    p_sc.add_argument("scene", nargs="?", default="scene.json")
+    p_sc.add_argument("--json", action="store_true")
+    p_sc.set_defaults(func=_cmd_scene_check)
+
+    p_render = sub.add_parser("render", help="generate Blender script from spec, render headless if blender exists")
+    p_render.add_argument("scene", nargs="?", default="scene.json")
+    p_render.add_argument("--samples", type=int, default=None)
+    p_render.add_argument("--resolution", type=_parse_resolution, default=None, metavar="WxH")
+    p_render.add_argument("--seed", type=int, default=None)
+    p_render.add_argument("--denoise", dest="denoising", action="store_true", default=None)
+    p_render.add_argument("--no-denoise", dest="denoising", action="store_false")
+    p_render.add_argument("--engine", choices=("cycles", "eevee"), default=None)
+    p_render.add_argument("--output", default=None)
+    p_render.add_argument("--script-out", default=None)
+    p_render.add_argument("--json", action="store_true")
+    p_render.set_defaults(func=_cmd_render)
 
     # Vendored sibling tools, one toolchain: each delegates to the
     # subpackage copied from its standalone repo (same author, MIT),

@@ -45,6 +45,8 @@ rattle-kit review --base main    # flag contract weakening in a diff
 rattle-kit scan contracts/       # find weak or trivial contracts
 rattle-kit bench bench.json      # speed, but only after outputs match
 rattle-kit doctor                # is this machine/repo ready?
+rattle-kit scene init myscene    # contract-first Blender scene spec
+rattle-kit render myscene/scene.json --samples 128 --denoise
 ```
 
 `bench` compares implementations of the same spec, the way the
@@ -57,6 +59,22 @@ Reports median/min time, throughput, and speedup versus the first
 entry, with `--json` for CI. Worked example, naive vs optimized
 checksum, in `examples/bench/`. Only run configs you trust:
 commands execute with your privileges.
+
+`scene` and `render` are the Blender arm: a scene is a contract.
+`scene init` scaffolds `scene.json` (objects, materials, lights,
+camera, and fine-tuning knobs: resolution, samples, seed, denoising,
+Cycles/Eevee engine, colour management) plus `scene-contract.md`
+stating what the render must guarantee. `scene check` validates the
+spec before render time is spent: sane ranges, seed present, unknown
+keys and missing textures flagged. `render` generates a deterministic
+Blender Python script (same spec + seed, identical script) and runs
+headless Blender if it is on PATH, verifying the PNG dimensions match
+the spec; without Blender it writes the script, prints the exact
+command, and exits 3. Every knob can be overridden per render
+(`--samples`, `--resolution WxH`, `--seed`, `--denoise/--no-denoise`,
+`--engine`). Fallen-star example in `examples/scene/`. Honest limits:
+the spec is validated, not the image, and Cycles seeded output is not
+pixel-identical across Blender versions or hardware.
 
 `doctor` checks the development environment: Python 3.9+, git, gh
 installed and authenticated (checked by exit code, account details
