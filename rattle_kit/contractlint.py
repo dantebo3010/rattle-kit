@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .scan.scanner import scan_path
+from .scan.scanner import scan_markdown_text, scan_path
 
 _CODES = {
     "missing-requires": ("RK001", "Add a '## Requires' section naming every precondition on untrusted input, then run: rattle-kit fmt <file>"),
@@ -31,10 +31,9 @@ _CODES = {
 }
 
 
-def lint_path(path: Path) -> dict:
-    report = scan_path(path)
+def _diagnostics(findings, files_linted: int, display: str) -> dict:
     diagnostics = []
-    for finding in report.findings:
+    for finding in findings:
         code, fix = _CODES.get(
             finding.rule,
             ("RK099", "Read the finding and strengthen the contract; then re-run rattle-kit lint"),
@@ -48,11 +47,11 @@ def lint_path(path: Path) -> dict:
             "message": finding.message,
             "fix": fix,
         })
-    if not report.files:
+    if not files_linted:
         code, fix = _CODES["not-a-contract"]
         diagnostics.append({
             "code": code, "rule": "not-a-contract", "severity": "error",
-            "file": str(path), "line": 1,
+            "file": display, "line": 1,
             "message": "no contract markdown or contracted Python found here",
             "fix": fix,
         })
@@ -60,9 +59,27 @@ def lint_path(path: Path) -> dict:
     errors = sum(1 for d in diagnostics if d["severity"] == "error")
     return {
         "ok": not diagnostics,
-        "files_linted": len(report.files),
+        "files_linted": files_linted,
         "errors": errors,
         "warnings": sum(1 for d in diagnostics if d["severity"] == "warning"),
         "diagnostics": diagnostics,
         "limits": "heuristic lint; says nothing about whether the contract is true or proved",
     }
+
+
+def lint_path(path: Path) -> dict:
+    report = scan_path(path)
+    return _diagnostics(report.findings, len(report.files), str(path))
+
+
+def lint_text(text: str, display: str = "untitled.md") -> dict:
+    """Lint contract markdown in memory (LSP documents, agents).
+
+    ``display`` drives naming heuristics only; nothing is read from
+    or written to disk. A document with no contract sections at all
+    still gets the RK014 diagnostic instead of silence.
+    """
+    report = scan_markdown_text(Path(display), display, text)
+    if report is None:
+        return _diagnostics([], 0, display)
+    return _diagnostics(report.findings, 1, display)

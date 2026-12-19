@@ -229,6 +229,15 @@ def _looks_like_contract(path: Path, text: str) -> bool:
 
 def scan_markdown(path: Path, display: str) -> FileReport | None:
     text = path.read_text(encoding="utf-8", errors="replace")
+    return scan_markdown_text(path, display, text)
+
+
+def scan_markdown_text(path: Path, display: str, text: str) -> FileReport | None:
+    """Scan contract markdown already in memory (LSP documents).
+
+    ``path`` is used only for naming heuristics (trust-boundary names,
+    proofs/ directories); nothing is read from disk.
+    """
     if not _looks_like_contract(path, text):
         return None
     lines = text.splitlines()

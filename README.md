@@ -60,6 +60,8 @@ rattle-kit lint contracts/               # diagnostics with agent-applicable fix
 rattle-kit pkg list                      # shipped seed lemma/template library
 rattle-kit pkg init registry/            # local registry, seeded, hash-pinned
 rattle-kit pkg verify --registry registry/  # recompute hashes, fail on tampering
+rattle-kit lsp                           # language server for contract markdown (stdio)
+rattle-kit conformance                   # spec-by-tests corpus, pass/fail per case
 ```
 
 `bench` compares implementations of the same spec, the way the
@@ -206,6 +208,30 @@ verify` recomputes every hash and fails on tampering. Honest
 limit: hashes prove the file still says what was registered, not
 that the claims are true; `certify` binds claims to evidence.
 
+`lsp` is a minimal Language Server Protocol server for contract
+markdown, hand-implemented JSON-RPC with Content-Length framing
+over stdio, no dependencies. Full-sync documents; diagnostics come
+from the same linter as `lint`, with stable RK codes and the
+agent-applicable `fix` in every message; document symbols for
+contract sections; hover explaining what each section is for;
+formatting via the canonical `fmt` logic, idempotent. Point any
+LSP client at `rattle-kit lsp` for `*.md` contract files.
+`rattle-kit lsp --json` prints server info and exits. Honest
+scope: contract markdown only, heuristic diagnostics, no Rattle
+source code and no proofs.
+
+`conformance` is the spec-by-tests: a shipped corpus of contract
+fixtures (strong, weak, trivial, missing sections, messy layout,
+a valid certificate and a tampered one) with expected
+lint/scan/fmt/certify outcomes in `manifest.json`. The runner
+executes the tools against the corpus and reports pass/fail per
+case, `--json` for CI, exit 1 on any mismatch, exit 2 on a bad
+corpus. Expectations are minimums (diagnostics that must be
+present, one-sided score bounds), so a stricter implementation
+still conforms; other implementations can run the same corpus
+against their equivalents. Passing specifies heuristic tool
+behaviour only and proves no contract true.
+
 Run `rattle-kit <subcommand> --help` for each tool's full options.
 The standalone repos (rattle-ensures, rattle-gate, rattle-review,
 rattle-scan) remain available if you want just one piece.
@@ -236,6 +262,8 @@ rattle-kit fmt contracts/ --check --json  # exit 0 canonical, 1 would change, 2 
 rattle-kit lint contracts/ --json   # exit 0 clean, 1 diagnostics (each has a fix), 2 bad path
 rattle-kit pkg search parser --json # seed library; add --registry <dir> for a local one
 rattle-kit pkg verify --json        # exit 0 hashes match, 1 tampered/missing, 2 no registry
+rattle-kit lsp --json               # server info; bare `lsp` serves LSP on stdio
+rattle-kit conformance --json       # exit 0 corpus passes, 1 mismatch, 2 bad corpus
 ```
 
 Falsify before you prove, never weaken a contract silently, and

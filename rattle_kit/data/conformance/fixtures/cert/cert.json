@@ -1,0 +1,39 @@
+{
+  "schema": "rattle-kit/certificate",
+  "schema_version": 1,
+  "issued_at": "2026-12-19T00:00:00+00:00",
+  "tool": {
+    "name": "rattle-kit",
+    "version": "0.9.0",
+    "python": "3.12.3"
+  },
+  "contract": {
+    "path": "contract.md",
+    "sha256": "4738725cd36574ebba37c80f98f47c519735dfcf3ff050d14a7d6670e7a0f769",
+    "bytes": 661
+  },
+  "evidence": [
+    {
+      "kind": "tested",
+      "path": "evidence.json",
+      "sha256": "d1f7d2cff1b9fac63d5b2ab8fc647fde4cf093c558c45751f53c2c3f51ede205",
+      "bytes": 69
+    }
+  ],
+  "claims": [
+    {
+      "text": "parser contract exercised by the conformance fixture tests",
+      "status": "tested",
+      "evidence_sha256": [
+        "d1f7d2cff1b9fac63d5b2ab8fc647fde4cf093c558c45751f53c2c3f51ede205"
+      ]
+    }
+  ],
+  "limits": "Statuses say how each claim was established; tested, fuzzed and benchmarked are not proved. Rattle is a research preview.",
+  "digest": "3cabe6fd8323f1e720979f18df096af30479db5bfeabe9bf7dd7a071e72fee80",
+  "signature": {
+    "algorithm": "sha256-digest-only",
+    "value": "3cabe6fd8323f1e720979f18df096af30479db5bfeabe9bf7dd7a071e72fee80",
+    "note": "Tamper-evident structure, not a cryptographic identity signature. Verify proves files match this certificate, not who issued it."
+  }
+}

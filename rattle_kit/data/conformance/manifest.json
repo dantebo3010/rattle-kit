@@ -1,0 +1,114 @@
+{
+  "cases": [
+    {
+      "expect": {
+        "codes": [],
+        "ok": true
+      },
+      "id": "strong-parser-lint-clean",
+      "kind": "lint",
+      "path": "fixtures/contracts/strong-parser.md"
+    },
+    {
+      "expect": {
+        "rules": [],
+        "score_min": 100
+      },
+      "id": "strong-parser-scan-perfect",
+      "kind": "scan",
+      "path": "fixtures/contracts/strong-parser.md"
+    },
+    {
+      "expect": {
+        "codes_include": [
+          "RK001",
+          "RK003",
+          "RK004",
+          "RK011",
+          "RK012"
+        ],
+        "ok": false
+      },
+      "id": "weak-auth-lint-flagged",
+      "kind": "lint",
+      "path": "fixtures/contracts/weak-auth.md"
+    },
+    {
+      "expect": {
+        "rules_include": [
+          "missing-requires",
+          "sensitive-missing-requires",
+          "todo-in-contract"
+        ],
+        "score_max": 25
+      },
+      "id": "weak-auth-scan-floor",
+      "kind": "scan",
+      "path": "fixtures/contracts/weak-auth.md"
+    },
+    {
+      "expect": {
+        "codes_include": [
+          "RK006"
+        ],
+        "ok": false
+      },
+      "id": "trivial-ensures-flagged",
+      "kind": "lint",
+      "path": "fixtures/contracts/trivial.md"
+    },
+    {
+      "expect": {
+        "codes_include": [
+          "RK001",
+          "RK003",
+          "RK004"
+        ],
+        "ok": false
+      },
+      "id": "missing-sections-flagged",
+      "kind": "lint",
+      "path": "fixtures/contracts/missing-sections.md"
+    },
+    {
+      "expect": {
+        "canonical": false
+      },
+      "id": "messy-not-canonical",
+      "kind": "fmt",
+      "path": "fixtures/contracts/messy.md"
+    },
+    {
+      "expect": {
+        "canonical": true
+      },
+      "id": "strong-is-canonical",
+      "kind": "fmt",
+      "path": "fixtures/contracts/strong-parser.md"
+    },
+    {
+      "expect": {
+        "codes": [],
+        "ok": true
+      },
+      "id": "certificate-verifies",
+      "kind": "certify",
+      "path": "fixtures/cert/cert.json"
+    },
+    {
+      "expect": {
+        "codes_include": [
+          "digest-mismatch",
+          "unbacked-claim"
+        ],
+        "ok": false
+      },
+      "id": "tampered-certificate-rejected",
+      "kind": "certify",
+      "path": "fixtures/cert/cert-tampered.json"
+    }
+  ],
+  "description": "Spec-by-tests for contract tooling: each case names a fixture and the outcome a conforming implementation must produce. Expectations are minimums (codes/rules that must be present, score bounds), so stricter implementations still pass. Heuristic lint/scan outcomes only; nothing here proves a contract true.",
+  "schema": "rattle-kit/conformance",
+  "schema_version": 1
+}

@@ -432,6 +432,37 @@ def _cmd_pkg_verify(args) -> int:
     return 0 if report["ok"] else 1
 
 
+def _cmd_lsp(args) -> int:
+    from .lsp import serve, server_info
+    if args.json:
+        print(json.dumps(server_info(), indent=2))
+        return 0
+    return serve()
+
+
+def _cmd_conformance(args) -> int:
+    from .conformance import ConformanceError, run_conformance
+    try:
+        report = run_conformance(Path(args.corpus) if args.corpus else None)
+    except ConformanceError as exc:
+        print(f"rattle-kit conformance: {exc}", file=sys.stderr)
+        print("fix: pass a corpus directory containing manifest.json, "
+              "or omit it for the shipped corpus", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for case in report["cases"]:
+            mark = "PASS" if case["pass"] else "FAIL"
+            print(f"[{mark}] {case['id']} ({case['kind']})")
+            for problem in case["problems"]:
+                print(f"       {problem}")
+        print(f"rattle-kit conformance: {report['passed']} passed, "
+              f"{report['failed']} failed. Spec-by-tests for heuristic "
+              "tool behaviour; passing proves no contract true.")
+    return 0 if report["ok"] else 1
+
+
 _DELEGATED = ("ensures", "gate", "review", "scan", "fuzz", "mcp")
 
 
@@ -604,6 +635,23 @@ def main(argv: list[str] | None = None) -> int:
                       help="registry directory (default: shipped seed library)")
     p_pv.add_argument("--json", action="store_true", help="machine-readable output")
     p_pv.set_defaults(func=_cmd_pkg_verify)
+
+
+    p_lsp = sub.add_parser(
+        "lsp", help="language server for contract markdown (stdio)")
+    p_lsp.add_argument("--json", action="store_true",
+                       help="print server info and exit instead of serving")
+    p_lsp.set_defaults(func=_cmd_lsp)
+
+    p_conf = sub.add_parser(
+        "conformance",
+        help="run the shipped conformance corpus (spec-by-tests)")
+    p_conf.add_argument("corpus", nargs="?", default=None,
+                        help="corpus directory or manifest.json "
+                             "(default: shipped corpus)")
+    p_conf.add_argument("--json", action="store_true",
+                        help="machine-readable output")
+    p_conf.set_defaults(func=_cmd_conformance)
 
     # Vendored sibling tools, one toolchain: each delegates to the
     # subpackage copied from its standalone repo (same author, MIT),
