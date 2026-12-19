@@ -485,12 +485,16 @@ def _cmd_pkg_verify(args) -> int:
 
 
 def _cmd_lemma(args) -> int:
-    from .lemma import LemmaError, format_result, lemma_check, lemma_graph, lemma_suggest
+    from .lemma import (LemmaError, format_result, lemma_check,
+                        lemma_graph, lemma_query, lemma_suggest)
     try:
         if args.lemma_command == "graph":
             result = lemma_graph(args.paths)
         elif args.lemma_command == "suggest":
             result = lemma_suggest(Path(args.contract), limit=args.limit)
+        elif args.lemma_command == "query":
+            result = lemma_query(" ".join(args.goal), paths=args.path,
+                                 limit=args.limit)
         else:  # check
             result = lemma_check(Path(args.contract))
     except LemmaError as exc:
@@ -502,7 +506,7 @@ def _cmd_lemma(args) -> int:
         print(json.dumps(result, indent=2))
     else:
         print(format_result(result))
-    if args.lemma_command == "suggest":
+    if args.lemma_command in ("suggest", "query"):
         return 0
     return 0 if result["ok"] else 1
 
@@ -689,7 +693,12 @@ def _cmd_oracle(args) -> int:
     except OracleError as exc:
         print(f"rattle-kit oracle: {exc}\nfix: pass a contract file and --target module:fn", file=sys.stderr)
         return 2
-    if args.json:
+    if getattr(args, "packet", False):
+        from .failure import packet_envelope, packets_from_oracle
+        print(json.dumps(packet_envelope(
+            "oracle", report["ok"], packets_from_oracle(report)),
+            indent=2, default=str))
+    elif args.json:
         print(json.dumps(report, indent=2, default=str))
     elif getattr(args, "repair", False):
         print(report["diff"] or "rattle-kit oracle: nothing to repair")
@@ -771,7 +780,12 @@ def _cmd_equiv(args) -> int:
     except EquivError as exc:
         print(f"rattle-kit equiv: {exc}\nfix: pass --old module:fn --new module:fn, spec JSON optional", file=sys.stderr)
         return 2
-    if args.json:
+    if getattr(args, "packet", False):
+        from .failure import packet_envelope, packets_from_equiv
+        print(json.dumps(packet_envelope(
+            "equiv", report["equivalent_on_tested_inputs"],
+            packets_from_equiv(report)), indent=2))
+    elif args.json:
         print(json.dumps(report, indent=2))
     elif report["equivalent_on_tested_inputs"]:
         print(f"rattle-kit equiv: equivalent on {report['cases_run']} tested inputs (evidence, not proof)")
@@ -782,18 +796,75 @@ def _cmd_equiv(args) -> int:
 
 
 def _cmd_receipt(args) -> int:
-    from .receipt import ReceiptError, build_receipt
+    import os
+
+    from .receipt import (ReceiptError, build_receipt, sign_receipt,
+                          vault_signing_key, verify_signed_receipt)
+
+    def signing_key(create: bool):
+        from .keyring import DEFAULT_VAULT, KeyringError, Vault
+        passphrase = os.environ.get(args.passphrase_env, "")
+        if not passphrase:
+            raise ReceiptError(
+                f"passphrase environment variable "
+                f"{args.passphrase_env} is unset or empty; signing "
+                "key lives in the keyring vault")
+        vault_path = Path(args.vault or DEFAULT_VAULT).expanduser()
+        try:
+            vault = Vault.load(vault_path, passphrase)
+        except KeyringError as exc:
+            raise ReceiptError(str(exc)) from exc
+        return vault_signing_key(vault, account=args.key_account,
+                                 create=create)
+
     try:
+        if args.verify_signed:
+            doc = json.loads(Path(args.verify_signed).read_text(
+                encoding="utf-8"))
+            key, _key_id = signing_key(create=False)
+            verdict = verify_signed_receipt(doc, key)
+            if args.json:
+                print(json.dumps(verdict, indent=2))
+            elif verdict["ok"]:
+                print(f"rattle-kit receipt: signature OK "
+                      f"key={verdict['key_id']} "
+                      f"sha256:{verdict['receipt_sha256'][:16]}... "
+                      f"signed_at={verdict['signed_at']}")
+            else:
+                for problem in verdict["problems"]:
+                    print(f"[ERROR] {problem}")
+                print("rattle-kit receipt: signature INVALID")
+            return 0 if verdict["ok"] else 1
         report = build_receipt(Path(args.directory))
-    except ReceiptError as exc:
-        print(f"rattle-kit receipt: {exc}\nfix: pass a project directory", file=sys.stderr)
+        signed = None
+        if args.sign:
+            key, key_id = signing_key(create=True)
+            signed = sign_receipt(report, key, key_id)
+            if args.signed_output:
+                Path(args.signed_output).write_text(
+                    json.dumps(signed, indent=2) + "\n",
+                    encoding="utf-8")
+    except (ReceiptError, OSError, ValueError) as exc:
+        print(f"rattle-kit receipt: {exc}\n"
+              "fix: pass a project directory; for --sign/--verify-signed "
+              "set the passphrase env var and point --vault at the "
+              "keyring vault (rattle-kit keyring init)", file=sys.stderr)
         return 2
     if args.output:
         Path(args.output).write_text(report["markdown"], encoding="utf-8")
     if args.json:
-        print(json.dumps(report, indent=2))
+        print(json.dumps(signed if signed is not None else report,
+                         indent=2))
     else:
         print(report["markdown"], end="")
+        if signed is not None:
+            sig = signed["signature"]
+            print(f"Signed: {sig['alg']} key={sig['key_id']} "
+                  f"sha256:{sig['receipt_sha256'][:16]}... "
+                  f"at {sig['signed_at']}"
+                  + (f" -> {args.signed_output}"
+                     if args.signed_output else
+                     " (use --signed-output or --json to keep it)"))
     return 0 if not report["missing"] else 1
 
 
@@ -885,6 +956,21 @@ def _cmd_swarm(args) -> int:
                                   description=args.description)
         elif verb == "handoff":
             result = ledger.handoff(args.task)
+        elif verb == "lease":
+            import os
+            if args.lease_command == "issue":
+                result = ledger.lease_issue(
+                    args.scope, subject=args.subject, task_id=args.task,
+                    ttl_seconds=args.ttl_seconds)
+            elif args.lease_command == "check":
+                token = (os.environ.get(args.token_env, "")
+                         if args.token_env else args.token or "")
+                result = ledger.lease_check(
+                    token, required_scope=args.scope, task_id=args.task)
+            elif args.lease_command == "revoke":
+                result = ledger.lease_revoke(args.lease_id)
+            else:  # list
+                result = ledger.lease_list(task_id=args.task)
         else:  # pragma: no cover - argparse constrains verbs
             return 2
     except SwarmError as exc:
@@ -916,6 +1002,28 @@ def _cmd_swarm(args) -> int:
               f"{'chain OK' if result['ok'] else 'TAMPERED'}")
         for problem in result["problems"]:
             print(f"  {problem}")
+    elif verb == "lease":
+        lease = result.get("lease") or {}
+        if args.lease_command == "issue":
+            print(f"rattle-kit swarm lease: {lease['id']} "
+                  f"subject={lease['subject']} scope={lease['scope']} "
+                  f"expires={lease['expires_at']}")
+            print(f"token (shown once): {result['token']}")
+        elif args.lease_command == "check":
+            print(f"rattle-kit swarm lease check: "
+                  f"{'OK' if result['ok'] else 'DENIED'} "
+                  f"{lease.get('id', '')}")
+            for problem in result["problems"]:
+                print(f"  {problem}")
+        elif args.lease_command == "list":
+            for entry in result["leases"]:
+                print(f"  {entry['id']} subject={entry['subject']} "
+                      f"scope={entry['scope']} "
+                      f"active={entry['active']} "
+                      f"expires={entry['expires_at']}")
+            print(f"rattle-kit swarm lease: {result['count']} lease(s)")
+        else:
+            print(f"rattle-kit swarm lease: {lease['id']} revoked")
     elif verb == "route":
         print(f"rattle-kit swarm route: tier={result['tier']} "
               f"budget={result['budget_estimate']}")
@@ -1168,6 +1276,18 @@ def main(argv: list[str] | None = None) -> int:
     p_ls.add_argument("--json", action="store_true",
                       help="machine-readable output")
     p_ls.set_defaults(func=_cmd_lemma)
+    p_lq = lemma_sub.add_parser(
+        "query", help="query lemmas by goal: which lemma covers this "
+                      "obligation, with dependency closure")
+    p_lq.add_argument("goal", nargs="+", help="goal in plain words")
+    p_lq.add_argument("--path", action="append", default=[],
+                      help="contract file/dir to search instead of "
+                           "the seed library (repeatable)")
+    p_lq.add_argument("--limit", type=int, default=5,
+                      help="maximum matches (default: 5)")
+    p_lq.add_argument("--json", action="store_true",
+                      help="machine-readable output")
+    p_lq.set_defaults(func=_cmd_lemma)
     p_lc = lemma_sub.add_parser(
         "check",
         help="flag missing constant-time / effects declarations (heuristic)")
@@ -1260,6 +1380,9 @@ def main(argv: list[str] | None = None) -> int:
     p_oracle.add_argument("--spec", default=None, help="fuzz spec JSON")
     p_oracle.add_argument("--apply", action="store_true")
     p_oracle.add_argument("--repair", action="store_true", help=argparse.SUPPRESS)
+    p_oracle.add_argument("--packet", action="store_true",
+                          help="emit FailurePacket JSON (one schema "
+                               "across oracle/fuzz/equiv/gate)")
     p_oracle.add_argument("--json", action="store_true")
     p_oracle.set_defaults(func=_cmd_oracle, oracle_command="check")
 
@@ -1291,12 +1414,31 @@ def main(argv: list[str] | None = None) -> int:
     p_eq.add_argument("--new", required=True, help="module:fn")
     p_eq.add_argument("--seed", type=int, default=42)
     p_eq.add_argument("--rounds", type=int, default=200)
+    p_eq.add_argument("--packet", action="store_true",
+                      help="emit FailurePacket JSON (one schema "
+                           "across oracle/fuzz/equiv/gate)")
     p_eq.add_argument("--json", action="store_true")
     p_eq.set_defaults(func=_cmd_equiv)
 
     p_rc = sub.add_parser("receipt", help="one-page trust receipt: contracts, lint, certs, assumed, bench")
     p_rc.add_argument("directory", nargs="?", default=".")
     p_rc.add_argument("--output", default=None, help="also write markdown here")
+    p_rc.add_argument("--sign", action="store_true",
+                      help="HMAC-sign the receipt with a key held in "
+                           "the keyring vault (created there on "
+                           "first sign, never printed)")
+    p_rc.add_argument("--signed-output", default=None,
+                      help="write the signed receipt JSON here")
+    p_rc.add_argument("--verify-signed", default=None, metavar="FILE",
+                      help="verify a signed receipt JSON against the "
+                           "vault key; exit 1 if altered/forged")
+    p_rc.add_argument("--vault", default=None,
+                      help="keyring vault file for the signing key")
+    p_rc.add_argument("--passphrase-env",
+                      default="RATTLE_KEYRING_PASSPHRASE",
+                      help="env var holding the vault passphrase")
+    p_rc.add_argument("--key-account", default="receipt-signing",
+                      help="vault account holding the signing key")
     p_rc.add_argument("--json", action="store_true")
     p_rc.set_defaults(func=_cmd_receipt)
 
@@ -1375,6 +1517,51 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--json", action="store_true",
                        help="machine-readable output")
         p.set_defaults(func=_cmd_swarm)
+
+    p_lease = sw_sub.add_parser(
+        "lease",
+        help="capability lease tokens: attenuated, expiring scope "
+             "grants per worker (token shown once, hash stored)")
+    lease_sub = p_lease.add_subparsers(dest="lease_command",
+                                       required=True)
+    for verb, help_text in (
+        ("issue", "issue a lease token with scope + expiry"),
+        ("check", "check a token: active, unexpired, scope granted"),
+        ("revoke", "revoke a lease by id, effective immediately"),
+        ("list", "list leases (metadata only, never tokens)"),
+    ):
+        p = lease_sub.add_parser(verb, help=help_text)
+        p.add_argument("--ledger", default=".rattle-swarm",
+                       help="ledger directory (default: .rattle-swarm)")
+        if verb == "issue":
+            p.add_argument("--scope", action="append", required=True,
+                           help="capability scope, e.g. "
+                                "fs:read:contracts/* (repeatable)")
+            p.add_argument("--subject", required=True,
+                           help="agent/worker the lease is issued to")
+            p.add_argument("--task", default=None,
+                           help="bind the lease to a swarm task")
+            p.add_argument("--ttl-seconds", type=int, default=3600,
+                           help="expiry in seconds (default: 3600, "
+                                "max 7 days)")
+        if verb == "check":
+            p.add_argument("--token-env", default="RATTLE_LEASE_TOKEN",
+                           help="env var holding the token "
+                                "(default: RATTLE_LEASE_TOKEN)")
+            p.add_argument("--token", default=None,
+                           help="token directly (prefer --token-env; "
+                                "argv is visible in process lists)")
+            p.add_argument("--scope", default=None,
+                           help="required capability scope to check")
+            p.add_argument("--task", default=None,
+                           help="require the lease to cover this task")
+        if verb == "revoke":
+            p.add_argument("lease_id")
+        if verb == "list":
+            p.add_argument("--task", default=None)
+        p.add_argument("--json", action="store_true",
+                       help="machine-readable output")
+        p.set_defaults(func=_cmd_swarm, swarm_command="lease")
 
     p_ho = sub.add_parser(
         "handoff",

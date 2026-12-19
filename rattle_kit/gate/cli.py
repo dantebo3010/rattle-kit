@@ -63,6 +63,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="config file (default: ./rattle-gate.toml if present)",
     )
     parser.add_argument("--json", action="store_true", help="machine-readable output")
+    parser.add_argument("--packet", action="store_true",
+                        help="emit FailurePacket JSON (one schema "
+                             "across oracle/fuzz/equiv/gate)")
     parser.add_argument(
         "--classify", action="store_true",
         help="add per-file sensitivity classification (risk tier, "
@@ -112,7 +115,12 @@ def main(argv=None) -> int:
         classification = classify_paths(changed, args.cache_dir,
                                         not args.no_cache)
 
-    if args.json:
+    if args.packet:
+        from ..failure import packet_envelope, packets_from_gate
+        print(json.dumps(packet_envelope(
+            "gate", result.passed, packets_from_gate(result.to_dict())),
+            indent=2))
+    elif args.json:
         report = result.to_dict()
         if classification is not None:
             report["classification"] = classification

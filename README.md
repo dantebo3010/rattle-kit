@@ -72,6 +72,7 @@ rattle-kit lemma graph --json                            # seed library dependen
 rattle-kit lemma graph contracts/ --json                 # nodes, edges, order, missing, cycles
 rattle-kit lemma suggest contracts/auth.md --json        # seed lemmas worth depending on
 rattle-kit lemma check contracts/auth.md --json          # missing constant-time / effects gaps
+rattle-kit lemma query "compare webhook signature secret" --json  # lemma by goal + dependency closure
 rattle-kit keyring init --json                           # encrypted vault (passphrase from env)
 rattle-kit keyring serve                                 # org.freedesktop.secrets daemon
 rattle-kit oracle contracts/parser.md --target parser:decode --json  # minimal counterexample + repair diff
@@ -83,6 +84,10 @@ rattle-kit assumed . --json                              # @assumed slider, fail
 rattle-kit target spec.json --json                       # c11/wasm/arm64/x86_64 build plans, honest status
 rattle-kit equiv --old old:fn --new new:fn --json        # differential test, minimal counterexample
 rattle-kit receipt . --json                              # trust receipt: contracts/lint/certs/assumed/bench
+rattle-kit receipt . --sign --signed-output signed.json --json  # HMAC-sign with vault-held key
+rattle-kit receipt --verify-signed signed.json --json    # verify signature, fail if altered
+rattle-kit gate src/auth.py --packet                     # FailurePacket JSON, one schema everywhere
+rattle-kit swarm lease issue --scope fs:read:contracts/* --subject w1 --json  # capability lease token
 rattle-kit infer src/mod.py --json                       # inferred contract draft, holes marked
 ```
 
@@ -401,6 +406,7 @@ rattle-kit classify route "<task>" --json    # cheapest sufficient tier, with re
 rattle-kit lemma graph contracts/ --json     # exit 0 acyclic+resolved, 1 cycle/missing, 2 bad path
 rattle-kit lemma suggest contracts/auth.md --json  # ranked seed lemmas + reasons + bullet to add
 rattle-kit lemma check contracts/auth.md --json    # exit 0 no gaps, 1 LK001/LK002 findings, 2 bad path
+rattle-kit lemma query "<goal in plain words>" --json  # ranked lemmas + reasons + load order
 rattle-kit keyring list --json                      # metadata only, never values; passphrase from env
 rattle-kit keyring serve --json                     # daemon info; bare `serve` claims org.freedesktop.secrets
 rattle-kit oracle contracts/x.md --target mod:fn --json  # exit 0 no counterexample, 1 counterexample/findings, 2 bad input
@@ -411,6 +417,12 @@ rattle-kit assumed . --json                         # exit 0 current, 1 expired/
 rattle-kit target spec.json --json                  # per-target plans with honest status
 rattle-kit equiv --old old:fn --new new:fn --json   # exit 0 equivalent on tested inputs, 1 counterexample, 2 bad input
 rattle-kit receipt . --json                         # exit 0 nothing missing, 1 missing evidence listed, 2 bad path
+rattle-kit receipt . --sign --signed-output signed.json --json  # signed envelope; key in keyring vault
+rattle-kit receipt --verify-signed signed.json --json  # exit 0 signature ok, 1 altered/forged
+rattle-kit oracle contracts/x.md --target mod:fn --packet  # FailurePacket envelope, same schema as below
+rattle-kit fuzz run spec.json --packet              # exit 0 holds (no packets), 1 counterexample packets
+rattle-kit equiv --old old:fn --new new:fn --packet # exit 0 equivalent, 1 mismatch packet
+rattle-kit gate src/auth.py --packet                # exit 0 pass, 1 missing-evidence packets
 rattle-kit infer src/mod.py --json                  # inferred draft + holes; exit 0, 2 bad module
 rattle-kit swarm init --json                        # ledger in .rattle-swarm (tasks.json + events.jsonl)
 rattle-kit swarm add "<title>" --contract contracts/x.md --budget-tokens 20000 --evidence-required gate-json --json # contract pinned by SHA-256
@@ -421,6 +433,10 @@ rattle-kit swarm complete <task-id> --evidence gate.json --spend-tokens 9000 --j
 rattle-kit swarm fail <task-id> --reason "<why>" --counterexample "<witness>" --json # kept as negative evidence
 rattle-kit swarm events --since <seq> --json        # ordered harness observability stream
 rattle-kit swarm verify --json                      # exit 0 event hash chain intact, 1 tampered
+rattle-kit swarm lease issue --scope fs:read:contracts/* --scope tool:gate --subject w1 --task <id> --ttl-seconds 3600 --json  # token shown once, hash stored
+RATTLE_LEASE_TOKEN=... rattle-kit swarm lease check --scope tool:gate --json  # exit 0 granted+active, 1 denied/expired/revoked
+rattle-kit swarm lease revoke <lease-id> --json     # immediate revocation, event logged
+rattle-kit swarm lease list --json                  # lease metadata only, never tokens
 ```
 
 Harnesses managing many agents asked for "done" as checkable state,
@@ -435,6 +451,33 @@ worker brief from ledger state so it cannot drift from the task.
 Honest limits: local file ledger, hash chaining detects tampering
 but does not prove authorship, budgets are recorded and flagged
 rather than enforced inside other tools, routing is heuristic.
+
+Harness next items, shipped in v0.17.0. Signed receipts:
+`receipt --sign` HMAC-SHA256-signs the canonical receipt JSON with
+a 32-byte key generated and held in the keyring vault (service
+`rattle-kit`, account `receipt-signing`, never printed);
+`receipt --verify-signed` recomputes and fails on any alteration.
+Honest limit: HMAC is symmetric, verification needs the same vault
+key; it detects tampering by anyone without the key and is not a
+public-key signature or non-repudiation. FailurePacket: one schema
+(`rattle-failure-packet/1`: tool, kind, severity, message,
+obligation, clause, minimal witness, repair hint, context, plus a
+content-addressed packet id) across `oracle --packet`,
+`fuzz run --packet`, `equiv --packet`, and `gate --packet`, so a
+harness repair loop parses one shape whatever failed; empty packet
+list means that tool's checks passed, never that code is correct.
+Capability leases: `swarm lease issue/check/revoke/list` grants a
+worker attenuated scope strings (`fs:read:contracts/*`, `tool:gate`)
+with expiry (default 1 hour, max 7 days) and optional task binding;
+the token is shown once and only its SHA-256 is stored, revocation
+is immediate and event-logged. A lease is checked by cooperating
+tools, it is not an OS sandbox by itself. Lemma query-by-goal:
+`lemma query "<goal>"` ranks seed (or `--path`) lemmas by keyword
+evidence over name, headings, and clauses plus domain match, with
+reasons, excerpts, the exact dependency bullet, and the dependency
+closure in load order, so a harness checks the lemma cache before
+spending model or solver tokens. Ranking is heuristic; read the
+lemma before depending on it.
 
 Falsify before you prove, never weaken a contract silently, and
 treat exit 1 as "read the findings", not "retry blindly".

@@ -449,5 +449,166 @@ def format_result(result: dict) -> str:
                 lines.append(f"  fix: {f['fix']}")
             lines.append(f"rattle-kit lemma check: "
                          f"{len(result['findings'])} finding(s)")
-    lines.append(f"  limits: {LIMITS}")
+    elif kind == "lemma-query":
+        lines.append(f"rattle-kit lemma query: {result['goal']!r} "
+                     f"domain={result['domain']} "
+                     f"terms={', '.join(result['terms'])}")
+        if not result["matches"]:
+            lines.append("  no lemma scored above zero for this goal")
+        for m in result["matches"]:
+            lines.append(f"  {m['name']} score={m['score']} "
+                         f"domain={m['domain']} risk={m['risk_tier']}")
+            for reason in m["reasons"]:
+                lines.append(f"    - {reason}")
+            for excerpt in m["excerpts"]:
+                lines.append(f"    \"{excerpt}\"")
+            lines.append(f"    add under ## Depends on: {m['add']}")
+        if result["dependency_closure"]:
+            lines.append("  load order (dependencies first): "
+                         + ", ".join(result["dependency_closure"]))
+    lines.append(f"  limits: {result.get('limits', LIMITS)}")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------- query by goal
+
+_STOPWORDS = frozenset(
+    "a an and are as at be by for from how i in into is it me my of on "
+    "or our so that the this to we what when with without".split())
+_SYNONYMS = {
+    "login": ("auth", "session", "token", "password"),
+    "signup": ("auth", "password", "session"),
+    "payment": ("money", "webhook", "signature"),
+    "payments": ("money", "webhook", "signature"),
+    "upload": ("file", "untrusted", "parser"),
+    "parse": ("parser", "untrusted"),
+    "parsing": ("parser", "untrusted"),
+    "decompress": ("parser", "untrusted"),
+    "archive": ("parser", "untrusted"),
+    "secret": ("constant-time", "compare", "signature"),
+    "compare": ("constant-time", "secret"),
+    "comparison": ("constant-time", "secret"),
+    "timing": ("constant-time", "secret"),
+    "sandbox": ("permission", "effects"),
+    "agent": ("sandbox", "permission", "effects"),
+    "tool": ("sandbox", "permission"),
+    "api": ("rate", "limiter", "pagination", "auth"),
+    "csv": ("import", "parser", "untrusted"),
+    "sql": ("query", "injection"),
+    "database": ("sql", "query"),
+    "money": ("arithmetic", "rounding", "conservation"),
+    "rounding": ("money", "arithmetic"),
+    "password": ("reset", "constant-time", "auth"),
+    "webhook": ("signature", "constant-time", "effects"),
+    "session": ("auth", "token"),
+    "token": ("auth", "constant-time"),
+    "effects": ("boundary", "side"),
+    "network": ("effects", "boundary"),
+}
+
+
+def _goal_terms(goal: str) -> list[str]:
+    raw = re.findall(r"[a-z0-9][a-z0-9-]*", goal.lower())
+    terms: list[str] = []
+    for term in raw:
+        if term in _STOPWORDS:
+            continue
+        for candidate in (term, *_SYNONYMS.get(term, ())):
+            if candidate not in terms:
+                terms.append(candidate)
+    return terms
+
+
+def lemma_query(goal: str, paths=(), limit: int = 5) -> dict:
+    """Rank lemmas by how well they serve a stated goal.
+
+    Query-by-goal is the harness cache lookup: before spending model
+    or solver tokens, ask which existing lemma already covers this
+    obligation. Scoring is deterministic keyword evidence over the
+    lemma name, headings, and clauses, plus classify domain match
+    and the signal packs. Heuristic ranking, not proof of fit.
+    """
+    if not goal or not goal.strip():
+        raise LemmaError("goal is empty")
+    if limit < 1:
+        raise LemmaError("--limit must be at least 1")
+    terms = _goal_terms(goal)
+    if not terms:
+        raise LemmaError("goal has no searchable terms")
+    nodes = _nodes(list(paths))
+    goal_class = classify_contract_text(goal, "goal")
+    matches = []
+    for name in sorted(nodes):
+        node = nodes[name]
+        text, lower = node["text"], node["text"].lower()
+        name_terms = set(name.split("-"))
+        headings = " ".join(
+            m.group(1).lower() for m in map(_HEADING.match,
+                                            text.splitlines()) if m)
+        score, reasons, excerpts = 0, [], []
+        for term in terms:
+            pattern = (r"(?<![a-z0-9-])" + re.escape(term)
+                       + r"(?![a-z0-9])")
+            if term in name_terms or term == name:
+                score += 10
+                reasons.append(f"goal term {term!r} in lemma name")
+            elif re.search(pattern, headings):
+                score += 5
+                reasons.append(f"goal term {term!r} in a heading")
+            hits = len(re.findall(pattern, lower))
+            if hits:
+                score += min(6, hits * 2)
+                if term not in name_terms:
+                    reasons.append(
+                        f"goal term {term!r} appears {hits} time(s)")
+                for line in text.splitlines():
+                    stripped = line.strip().lstrip("- ").strip()
+                    if (stripped and not stripped.startswith("#")
+                            and re.search(pattern, stripped.lower())
+                            and len(excerpts) < 2
+                            and stripped not in excerpts):
+                        excerpts.append(stripped[:160])
+        seed = classify_contract_text(text, f"{name}.md")
+        if seed["domain"] == goal_class["domain"] != "other":
+            score += 6
+            reasons.append(f"same domain as goal: {seed['domain']}")
+        for pack, signals, reason in _SIGNAL_PACKS:
+            if name == pack and _signal_hits(goal.lower(), signals):
+                score += 8
+                reasons.append(reason)
+        if score > 0:
+            matches.append({
+                "name": name, "path": node["path"], "score": score,
+                "domain": seed["domain"], "risk_tier": seed["risk_tier"],
+                "reasons": reasons[:6], "excerpts": excerpts,
+                "depends_on": [d["name"] for d in node["dependencies"]],
+                "add": f"- lemma:{name} - <why this contract relies on it>",
+            })
+    matches.sort(key=lambda m: (-m["score"], m["name"]))
+    top = matches[:limit]
+    # Dependency closure of the top matches, dependencies first, so a
+    # harness can load the whole lemma stack for the goal in order.
+    closure: list[str] = []
+    seen: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in seen or name not in nodes:
+            return
+        seen.add(name)
+        for dep in nodes[name]["dependencies"]:
+            visit(dep["name"])
+        closure.append(name)
+
+    for match in top:
+        visit(match["name"])
+    return {
+        "kind": "lemma-query",
+        "goal": goal,
+        "terms": terms,
+        "domain": goal_class["domain"],
+        "source": "seed-library" if not paths else "paths",
+        "matches": top,
+        "dependency_closure": closure,
+        "limits": LIMITS + "; query ranking is keyword evidence, "
+                           "read the lemma before depending on it",
+    }

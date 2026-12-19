@@ -27,7 +27,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import fnmatch
 import re
+import secrets
 import time
 from pathlib import Path
 
@@ -97,7 +99,7 @@ class Ledger:
                 fix="use it, or pass --force to replace it (history lost)")
         self.dir.mkdir(parents=True, exist_ok=True)
         state = {"schema": SCHEMA, "created_at": _iso(_now()),
-                 "next_seq": 1, "tasks": {}}
+                 "next_seq": 1, "tasks": {}, "leases": {}}
         self.events_path.write_text("", encoding="utf-8")
         event = self._append_event(state, "swarm.initialized", None,
                                    {"ledger": str(self.dir)})
@@ -118,6 +120,8 @@ class Ledger:
         if state.get("schema") != SCHEMA:
             raise SwarmError(f"unknown ledger schema {state.get('schema')!r}",
                              fix=f"expected {SCHEMA}")
+        state.setdefault("tasks", {})
+        state.setdefault("leases", {})  # v0.16 ledgers predate leases
         return state
 
     def _save(self, state: dict) -> None:
@@ -520,3 +524,136 @@ class Ledger:
         brief = "\n".join(lines) + "\n"
         return {"task_id": task_id, "tier": route["tier"],
                 "brief": brief, "warning": warning, "limits": LIMITS}
+
+
+    # --------------------------------------------------- capability leases
+    # A lease is an attenuated, expiring capability grant for one
+    # worker: scope strings like "fs:read:contracts/*", "net:none",
+    # "tool:gate". The token is shown once at issue; only its
+    # SHA-256 is stored, so reading the ledger never yields a usable
+    # token. Honest limit: a lease is checked by cooperating tools
+    # (swarm lease check); it is not an OS sandbox by itself.
+
+    @staticmethod
+    def _public_lease(lease: dict, now: float | None = None) -> dict:
+        now = _now() if now is None else now
+        return {
+            "id": lease["id"], "subject": lease["subject"],
+            "task_id": lease["task_id"], "scope": lease["scope"],
+            "issued_at": lease["issued_at"],
+            "expires_at": lease["expires_at"],
+            "revoked": lease["revoked"],
+            "expired": now >= lease["expires_at_unix"],
+            "active": not lease["revoked"]
+                      and now < lease["expires_at_unix"],
+        }
+
+    @staticmethod
+    def _scope_grants(granted: str, required: str) -> bool:
+        return granted == required or fnmatch.fnmatchcase(required, granted)
+
+    def lease_issue(self, scope: list[str], subject: str,
+                    task_id: str | None = None,
+                    ttl_seconds: int = 3600) -> dict:
+        if not scope:
+            raise SwarmError("lease needs at least one --scope",
+                             fix="e.g. --scope fs:read:contracts/* "
+                                 "--scope tool:gate (repeatable)")
+        if not subject:
+            raise SwarmError("lease needs a --subject (agent/worker id)")
+        if ttl_seconds < 1 or ttl_seconds > 7 * 24 * 3600:
+            raise SwarmError("ttl must be 1 second to 7 days",
+                             fix="short leases, reissue; never standing "
+                                 "capability")
+        state = self._load()
+        if task_id:
+            self._get(state, task_id)
+        now = _now()
+        token = "rkl_" + secrets.token_urlsafe(32)
+        lease_id = "lease-" + secrets.token_hex(6)
+        while lease_id in state["leases"]:
+            lease_id = "lease-" + secrets.token_hex(6)
+        lease = {
+            "id": lease_id, "subject": subject, "task_id": task_id,
+            "scope": sorted(set(scope)),
+            "token_sha256": sha256_bytes(token.encode()),
+            "issued_at": _iso(now), "expires_at": _iso(now + ttl_seconds),
+            "expires_at_unix": now + ttl_seconds,
+            "revoked": False, "revoked_at": None,
+        }
+        state["leases"][lease_id] = lease
+        event = self._append_event(state, "lease.issued", task_id, {
+            "lease_id": lease_id, "subject": subject,
+            "scope": lease["scope"], "expires_at": lease["expires_at"]})
+        self._save(state)
+        return {"lease": self._public_lease(lease, now),
+                "token": token,
+                "token_note": "shown once; only its SHA-256 is stored; "
+                              "pass it to tools via environment, "
+                              "never commit it",
+                "event": event, "limits": LIMITS}
+
+    def lease_check(self, token: str, required_scope: str | None = None,
+                    task_id: str | None = None) -> dict:
+        if not token:
+            raise SwarmError("no lease token supplied",
+                             fix="pass --token-env NAME holding the "
+                                 "token from lease issue")
+        state = self._load()
+        digest = sha256_bytes(token.encode())
+        lease = next((entry for entry in state["leases"].values()
+                      if secrets.compare_digest(
+                          entry["token_sha256"], digest)), None)
+        if lease is None:
+            return {"ok": False, "active": False,
+                    "problems": ["unknown lease token"],
+                    "lease": None, "limits": LIMITS}
+        public = self._public_lease(lease)
+        problems = []
+        if lease["revoked"]:
+            problems.append(f"lease {lease['id']} was revoked")
+        if public["expired"]:
+            problems.append(f"lease {lease['id']} expired at "
+                            f"{lease['expires_at']}")
+        if task_id and lease["task_id"] not in (None, task_id):
+            problems.append(f"lease is bound to task "
+                            f"{lease['task_id']}, not {task_id}")
+        if required_scope and not any(
+                self._scope_grants(granted, required_scope)
+                for granted in lease["scope"]):
+            problems.append(
+                f"scope {required_scope!r} not granted; lease grants "
+                f"{', '.join(lease['scope'])}")
+        return {"ok": not problems, "active": public["active"],
+                "problems": problems, "lease": public,
+                "required_scope": required_scope, "limits": LIMITS}
+
+    def lease_revoke(self, lease_id: str) -> dict:
+        state = self._load()
+        lease = state["leases"].get(lease_id)
+        if lease is None:
+            known = ", ".join(sorted(state["leases"])) or "(none)"
+            raise SwarmError(f"unknown lease {lease_id!r}",
+                             fix=f"known leases: {known}; "
+                                 "see: rattle-kit swarm lease list")
+        already = lease["revoked"]
+        lease["revoked"] = True
+        lease["revoked_at"] = _iso(_now())
+        event = self._append_event(state, "lease.revoked",
+                                   lease["task_id"],
+                                   {"lease_id": lease_id,
+                                    "subject": lease["subject"],
+                                    "already_revoked": already})
+        self._save(state)
+        return {"ok": True, "lease": self._public_lease(lease),
+                "already_revoked": already, "event": event,
+                "limits": LIMITS}
+
+    def lease_list(self, task_id: str | None = None) -> dict:
+        state = self._load()
+        leases = [self._public_lease(entry)
+                  for entry in state["leases"].values()
+                  if task_id is None or entry["task_id"] == task_id]
+        leases.sort(key=lambda entry: entry["issued_at"])
+        return {"ledger": str(self.dir), "count": len(leases),
+                "leases": leases, "limits": LIMITS}

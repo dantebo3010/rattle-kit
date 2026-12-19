@@ -41,6 +41,9 @@ def _parser():
         help="stop after this many counterexamples (default 1)",
     )
     run.add_argument("--json", action="store_true", help="emit a JSON report")
+    run.add_argument("--packet", action="store_true",
+                     help="emit FailurePacket JSON (one schema across "
+                          "oracle/fuzz/equiv/gate)")
     return parser
 
 
@@ -76,7 +79,11 @@ def _cmd_run(args):
         spec, target=args.target, seed=args.seed, cases=args.cases,
         max_failures=args.max_failures,
     )
-    if args.json:
+    if getattr(args, "packet", False):
+        from ..failure import packet_envelope, packets_from_fuzz
+        print(json.dumps(packet_envelope(
+            "fuzz", result["ok"], packets_from_fuzz(result)), indent=2))
+    elif args.json:
         print(json.dumps(result, indent=2))
     elif result["ok"]:
         print(

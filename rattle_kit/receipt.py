@@ -100,3 +100,112 @@ def build_receipt(root: Path) -> dict:
     lines += [f"- {m}" for m in missing] or ["- none"]
     data["markdown"] = "\n".join(lines) + "\n"
     return data
+
+
+# ------------------------------------------------------- signed receipts
+# HMAC-SHA256 over the canonical receipt JSON, key held in the
+# rattle-kit keyring vault (generated there on first sign, never
+# printed). Honest limit: HMAC is symmetric, so verification needs
+# the same vault key; this proves the receipt was not altered after
+# signing by someone without the key. It is not a public-key
+# signature and gives no non-repudiation against the key holder.
+
+import base64
+import hashlib as _hashlib
+import hmac as _hmac
+import secrets as _secrets
+import time as _time
+
+SIGNED_SCHEMA = "rattle-signed-receipt/1"
+SIGNING_SERVICE = "rattle-kit"
+SIGNING_ACCOUNT = "receipt-signing"
+
+
+def canonical_json(data) -> bytes:
+    return json.dumps(data, sort_keys=True, separators=(",", ":"),
+                      default=str).encode("utf-8")
+
+
+def sign_receipt(report: dict, key: bytes, key_id: str) -> dict:
+    """Wrap a receipt report in a signed envelope (HMAC-SHA256)."""
+    if len(key) < 16:
+        raise ReceiptError("signing key too short (need >= 16 bytes)")
+    body = {k: v for k, v in report.items() if k != "signature"}
+    digest = _hashlib.sha256(canonical_json(body)).hexdigest()
+    mac = _hmac.new(key, canonical_json(
+        {"schema": SIGNED_SCHEMA, "receipt_sha256": digest,
+         "key_id": key_id}), _hashlib.sha256).hexdigest()
+    return {
+        "schema": SIGNED_SCHEMA,
+        "receipt": body,
+        "signature": {
+            "alg": "HMAC-SHA256",
+            "key_id": key_id,
+            "receipt_sha256": digest,
+            "value": mac,
+            "signed_at": _time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
+        },
+        "limits": "HMAC-SHA256 with a vault-held symmetric key: "
+                  "detects alteration by anyone without the key; "
+                  "not a public-key signature, no non-repudiation "
+                  "against the key holder, proves no claim true",
+    }
+
+
+def verify_signed_receipt(doc: dict, key: bytes) -> dict:
+    """Verify a signed envelope; report problems, never raise on bad input."""
+    problems = []
+    if not isinstance(doc, dict) or doc.get("schema") != SIGNED_SCHEMA:
+        return {"ok": False, "problems": [f"schema must be {SIGNED_SCHEMA}"]}
+    body, sig = doc.get("receipt"), doc.get("signature") or {}
+    if not isinstance(body, dict):
+        problems.append("receipt body missing or not an object")
+        body = {}
+    if sig.get("alg") != "HMAC-SHA256":
+        problems.append(f"unsupported signature alg {sig.get('alg')!r}")
+    digest = _hashlib.sha256(canonical_json(body)).hexdigest()
+    if sig.get("receipt_sha256") != digest:
+        problems.append("receipt_sha256 mismatch: receipt body altered")
+    expected = _hmac.new(key, canonical_json(
+        {"schema": SIGNED_SCHEMA, "receipt_sha256": digest,
+         "key_id": sig.get("key_id")}), _hashlib.sha256).hexdigest()
+    if not _hmac.compare_digest(str(sig.get("value", "")), expected):
+        problems.append("HMAC mismatch: wrong key or forged signature")
+    return {"ok": not problems, "problems": problems,
+            "key_id": sig.get("key_id"),
+            "receipt_sha256": digest,
+            "signed_at": sig.get("signed_at"),
+            "limits": doc.get("limits")}
+
+
+def vault_signing_key(vault, account: str = SIGNING_ACCOUNT,
+                      create: bool = True) -> tuple[bytes, str]:
+    """Fetch (or generate and store) the receipt key in the vault.
+
+    The key is 32 random bytes, base64 in the vault item secret,
+    service ``rattle-kit``. It is never printed by any CLI path.
+    """
+    found = vault.search({"service": SIGNING_SERVICE, "account": account})
+    key_id = f"{SIGNING_SERVICE}/{account}"
+    if found:
+        try:
+            key = base64.b64decode(found[0]["secret"], validate=True)
+        except Exception as exc:
+            raise ReceiptError(
+                f"stored signing key {key_id} is not valid base64",
+                ) from exc
+        if len(key) < 16:
+            raise ReceiptError(f"stored signing key {key_id} too short")
+        return key, key_id
+    if not create:
+        raise ReceiptError(
+            f"no signing key {key_id} in vault",
+            fix="sign a receipt first (receipt --sign) to create it, "
+                "or point --vault at the vault that holds it")
+    key = _secrets.token_bytes(32)
+    vault.set_item(f"rattle-kit receipt signing key ({account})",
+                   {"service": SIGNING_SERVICE, "account": account,
+                    "username": account, "purpose": "receipt-signing"},
+                   base64.b64encode(key))
+    return key, key_id
