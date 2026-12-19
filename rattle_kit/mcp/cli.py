@@ -6,7 +6,7 @@ import argparse
 import json
 
 from . import __version__
-from .server import TOOLS, serve
+from .server import SUPPORTED_PROTOCOL_VERSIONS, TOOLS, serve
 
 
 def main(argv=None) -> int:
@@ -29,6 +29,7 @@ def main(argv=None) -> int:
             "version": __version__,
             "transport": "stdio",
             "protocol": "JSON-RPC 2.0",
+            "protocolVersions": SUPPORTED_PROTOCOL_VERSIONS,
             "tools": [tool["name"] for tool in TOOLS],
         }, indent=2))
         return 0

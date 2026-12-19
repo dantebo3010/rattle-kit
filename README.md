@@ -138,9 +138,38 @@ decoder, in `examples/abi/`.
 `mcp` is the rattle-mcp server vendored in: dependency-free MCP
 over stdio (JSON-RPC 2.0, implemented by hand) giving coding
 agents contract templates, a contract checker, the contract-first
-brief, and the family list mid-task. Point Claude Code or Codex at
-`rattle-kit mcp`; `rattle-kit mcp --json` prints server info and
-exits instead of serving.
+brief, and the family list mid-task. It speaks both protocol
+revisions, so old and new clients both work:
+
+- Current `2026-07-28`, stateless: no `initialize` handshake, no
+  sessions. Call `server/discover`, `tools/list`, `tools/call`
+  directly, with per-request `_meta` carrying
+  `io.modelcontextprotocol/protocolVersion` and
+  `io.modelcontextprotocol/clientCapabilities`. Results carry
+  `resultType: "complete"` and `serverInfo`; discover/list results
+  also carry `ttlMs` and `cacheScope`. `ping` is removed in this
+  revision; use `server/discover`. The server never initiates
+  requests, so there is nothing to answer mid-call.
+- Legacy `2024-11-05`: `initialize`, `ping`, `tools/list`,
+  `tools/call` exactly as before.
+
+An unsupported protocol version gets a clear JSON-RPC error naming
+both supported versions. `rattle-kit mcp --json` prints server info
+(including `protocolVersions`) and exits instead of serving.
+
+Claude Code (`.mcp.json` or `claude mcp add`):
+
+```json
+{"mcpServers": {"rattle": {"command": "rattle-kit", "args": ["mcp"]}}}
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.rattle]
+command = "rattle-kit"
+args = ["mcp"]
+```
 
 Run `rattle-kit <subcommand> --help` for each tool's full options.
 The standalone repos (rattle-ensures, rattle-gate, rattle-review,

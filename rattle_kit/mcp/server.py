@@ -1,7 +1,16 @@
 """Dependency-free MCP server over stdio (JSON-RPC 2.0, newline-delimited).
 
-Implements initialize, ping, tools/list and tools/call by hand.
-No SDK, standard library only.
+Dual protocol support, implemented by hand, no SDK:
+
+- Current revision 2026-07-28, stateless: no initialize handshake and
+  no sessions. Clients call server/discover, tools/list and tools/call
+  directly, carrying per-request _meta with
+  io.modelcontextprotocol/protocolVersion and clientCapabilities.
+  Results carry resultType; discover/list results also carry ttlMs
+  and cacheScope. ping and server-initiated requests are gone
+  (MRTR replaces the latter; this server never initiates requests).
+- Legacy revision 2024-11-05: initialize, ping, tools/list and
+  tools/call exactly as before, for older clients.
 """
 
 import json
@@ -12,7 +21,14 @@ from .checker import check_contract
 from .family import BRIEF, FAMILY
 from .templates import TEMPLATES, get_template
 
-PROTOCOL_VERSION = "2024-11-05"
+PROTOCOL_VERSION = "2024-11-05"  # legacy, handshake-based
+CURRENT_PROTOCOL_VERSION = "2026-07-28"  # stateless, discover-based
+SUPPORTED_PROTOCOL_VERSIONS = [CURRENT_PROTOCOL_VERSION, PROTOCOL_VERSION]
+META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion"
+META_CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
+# Tool list and server identity change only on upgrade; safe to cache.
+CACHE_TTL_MS = 3_600_000
+CACHE_SCOPE = "public"
 
 TOOLS = [
     {
@@ -80,37 +96,102 @@ def call_tool(name, arguments):
     return None  # unknown tool -> JSON-RPC error
 
 
+def _server_info():
+    return {"name": "rattle-mcp", "version": __version__}
+
+
 def handle(request):
     """Handle one JSON-RPC request dict; return response dict or None
     for notifications (no id)."""
     method = request.get("method")
     req_id = request.get("id")
     params = request.get("params") or {}
+    if not isinstance(params, dict):
+        params = {}
+    meta = params.get("_meta") or {}
+    if not isinstance(meta, dict):
+        meta = {}
+    # New-style requests self-describe via _meta; discover is new-only.
+    meta_version = meta.get(META_PROTOCOL_VERSION)
+    new_style = method == "server/discover" or meta_version is not None
 
     def result(value):
         return {"jsonrpc": "2.0", "id": req_id, "result": value}
 
-    def error(code, message):
-        return {"jsonrpc": "2.0", "id": req_id,
-                "error": {"code": code, "message": message}}
+    def error(code, message, data=None):
+        err = {"code": code, "message": message}
+        if data is not None:
+            err["data"] = data
+        return {"jsonrpc": "2.0", "id": req_id, "error": err}
 
     if req_id is None:
         return None  # notification, e.g. notifications/initialized
-    if method == "initialize":
-        return result({
-            "protocolVersion": params.get("protocolVersion", PROTOCOL_VERSION),
+
+    if new_style and meta_version is not None \
+            and meta_version != CURRENT_PROTOCOL_VERSION:
+        return error(
+            -32602,
+            f"Unsupported protocol version: {meta_version}. "
+            f"This server speaks {CURRENT_PROTOCOL_VERSION} stateless "
+            f"(server/discover, per-request _meta) and legacy "
+            f"{PROTOCOL_VERSION} (initialize handshake).",
+            data={"supportedVersions": SUPPORTED_PROTOCOL_VERSIONS})
+    caps = meta.get(META_CLIENT_CAPABILITIES)
+    if caps is not None and not isinstance(caps, dict):
+        return error(-32602, f"{META_CLIENT_CAPABILITIES} must be an object.")
+
+    def decorate(value, cacheable=False):
+        """Add current-revision result fields; legacy stays untouched."""
+        if not new_style:
+            return value
+        value = {"resultType": "complete", **value,
+                 "serverInfo": _server_info()}
+        if cacheable:
+            value["ttlMs"] = CACHE_TTL_MS
+            value["cacheScope"] = CACHE_SCOPE
+        return value
+
+    if method == "server/discover":
+        return result(decorate({
+            "protocolVersion": CURRENT_PROTOCOL_VERSION,
+            "supportedVersions": SUPPORTED_PROTOCOL_VERSIONS,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "rattle-mcp", "version": __version__},
+            "instructions": (
+                "Contract-first tools for Rattle: get_contract_template, "
+                "check_contract, brief_agent, list_family. Stateless: "
+                "send _meta with "
+                f"{META_PROTOCOL_VERSION}={CURRENT_PROTOCOL_VERSION} "
+                "on every request; no initialize handshake."),
+        }, cacheable=True))
+    if method == "initialize":
+        requested = params.get("protocolVersion", PROTOCOL_VERSION)
+        if requested not in SUPPORTED_PROTOCOL_VERSIONS:
+            return error(
+                -32602,
+                f"Unsupported protocol version: {requested}. "
+                f"Legacy clients use {PROTOCOL_VERSION}; current "
+                f"clients skip initialize and use server/discover "
+                f"with {CURRENT_PROTOCOL_VERSION} in _meta.",
+                data={"supportedVersions": SUPPORTED_PROTOCOL_VERSIONS})
+        return result({
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {"tools": {}},
+            "serverInfo": _server_info(),
         })
     if method == "ping":
+        if new_style:
+            return error(
+                -32601,
+                f"ping was removed in {CURRENT_PROTOCOL_VERSION}; "
+                "use server/discover instead.")
         return result({})
     if method == "tools/list":
-        return result({"tools": TOOLS})
+        return result(decorate({"tools": TOOLS}, cacheable=True))
     if method == "tools/call":
         outcome = call_tool(params.get("name"), params.get("arguments"))
         if outcome is None:
             return error(-32602, f"Unknown tool: {params.get('name')}")
-        return result(outcome)
+        return result(decorate(outcome))
     return error(-32601, f"Method not found: {method}")
 
 
