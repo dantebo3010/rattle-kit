@@ -228,7 +228,97 @@ def _cmd_toolchain_install(args) -> int:
     return 0 if result["ok"] else 1
 
 
-_DELEGATED = ("ensures", "gate", "review", "scan", "fuzz")
+def _parse_kind_value(text, flag):
+    if "=" not in text:
+        raise argparse.ArgumentTypeError(
+            f"{flag} must look like kind=value, got {text!r}")
+    kind, value = text.split("=", 1)
+    return kind.strip(), value
+
+
+def _cmd_certify_issue(args) -> int:
+    from .certify import CertifyError, issue_certificate
+
+    evidence = []
+    for kind, display in args.evidence or []:
+        evidence.append((kind, Path(display), display))
+    claims = [(kind, text) for kind, text in args.claim or []]
+    try:
+        cert = issue_certificate(
+            Path(args.contract), args.contract, evidence, claims,
+            timestamp=args.timestamp,
+        )
+    except CertifyError as exc:
+        print(f"rattle-kit certify: {exc}", file=sys.stderr)
+        print("fix: attach evidence as --evidence tested=<file> and only "
+              "claim what the evidence backs", file=sys.stderr)
+        return 2
+    if args.output:
+        Path(args.output).write_text(json.dumps(cert, indent=2) + "\n",
+                                      encoding="utf-8")
+    if args.json or not args.output:
+        print(json.dumps(cert, indent=2))
+    else:
+        print(f"rattle-kit certify: wrote {args.output} "
+              f"({len(cert['claims'])} claim(s), digest {cert['digest'][:12]}...)")
+        for claim in cert["claims"]:
+            print(f"  [{claim['status']}] {claim['text']}")
+    return 0
+
+
+def _cmd_certify_verify(args) -> int:
+    from .certify import CertifyError, verify_certificate
+
+    try:
+        report = verify_certificate(
+            Path(args.certificate),
+            root=Path(args.root) if args.root else None,
+        )
+    except CertifyError as exc:
+        print(f"rattle-kit certify: {exc}", file=sys.stderr)
+        print("fix: pass a certificate written by rattle-kit certify issue",
+              file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    elif report["ok"]:
+        print(f"rattle-kit certify: OK, {args.certificate} matches its files")
+        for claim in report["claims"]:
+            print(f"  [{claim['status']}] {claim['text']}")
+    else:
+        for finding in report["findings"]:
+            print(f"[ERROR] {finding['code']}: {finding['message']}")
+        print("rattle-kit certify: verification failed; do not trust "
+              "this certificate")
+    return 0 if report["ok"] else 1
+
+
+def _cmd_abi(args) -> int:
+    from .abi import AbiError, generate, load_spec
+
+    try:
+        spec = load_spec(Path(args.spec))
+        written = generate(spec, Path(args.out), force=args.force)
+    except AbiError as exc:
+        print(f"rattle-kit abi: {exc}", file=sys.stderr)
+        print("fix: check the spec schema in examples/abi/", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps({
+            "name": spec["name"],
+            "functions": [fn["name"] for fn in spec["functions"]],
+            "written": [str(p) for p in written],
+            "limits": "scaffold, not a compiled verified binary",
+        }, indent=2))
+    else:
+        print(f"rattle-kit abi: scaffolded {spec['name']} in {args.out}")
+        for path in written:
+            print(f"  {path}")
+        print("Scaffold only: guards and reference checks, nothing proved.")
+    return 0
+
+
+_DELEGATED = ("ensures", "gate", "review", "scan", "fuzz", "mcp")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -321,6 +411,45 @@ def main(argv: list[str] | None = None) -> int:
     p_tci.add_argument("--json", action="store_true", help="machine-readable output")
     p_tci.set_defaults(func=_cmd_toolchain_install)
 
+    p_cert = sub.add_parser(
+        "certify",
+        help="issue/verify proof certificates binding contracts to evidence",
+    )
+    cert_sub = p_cert.add_subparsers(dest="certify_command", required=True)
+    p_ci = cert_sub.add_parser(
+        "issue", help="emit a certificate for a contract plus evidence")
+    p_ci.add_argument("contract", help="contract file the claims are about")
+    p_ci.add_argument(
+        "--evidence", action="append", metavar="KIND=PATH",
+        type=lambda t: _parse_kind_value(t, "--evidence"),
+        help="evidence file; KIND is proved, tested, fuzzed, or benchmarked",
+    )
+    p_ci.add_argument(
+        "--claim", action="append", metavar="STATUS=TEXT",
+        type=lambda t: _parse_kind_value(t, "--claim"),
+        help="claim with honest status; needs matching evidence",
+    )
+    p_ci.add_argument("--output", default=None, help="write certificate here")
+    p_ci.add_argument("--timestamp", default=None,
+                      help="ISO timestamp override (reproducible certs)")
+    p_ci.add_argument("--json", action="store_true", help="machine-readable output")
+    p_ci.set_defaults(func=_cmd_certify_issue)
+    p_cv = cert_sub.add_parser(
+        "verify", help="recompute hashes; fail on tampering or missing evidence")
+    p_cv.add_argument("certificate", help="certificate JSON to verify")
+    p_cv.add_argument("--root", default=None,
+                      help="resolve evidence paths against this directory")
+    p_cv.add_argument("--json", action="store_true", help="machine-readable output")
+    p_cv.set_defaults(func=_cmd_certify_verify)
+
+    p_abi = sub.add_parser(
+        "abi", help="generate a C-ABI drop-in scaffold from a spec JSON")
+    p_abi.add_argument("spec", help="spec JSON naming functions, types, preconditions")
+    p_abi.add_argument("--out", default=".", help="output directory (default: .)")
+    p_abi.add_argument("--force", action="store_true", help="overwrite generated files")
+    p_abi.add_argument("--json", action="store_true", help="machine-readable output")
+    p_abi.set_defaults(func=_cmd_abi)
+
     # Vendored sibling tools, one toolchain: each delegates to the
     # subpackage copied from its standalone repo (same author, MIT),
     # so rattle-kit is self-contained with no extra installs.
@@ -330,6 +459,7 @@ def main(argv: list[str] | None = None) -> int:
         ("review", "flag contract weakening in a git diff (rattle-review)"),
         ("scan", "find weak or trivial contracts (rattle-scan)"),
         ("fuzz", "falsify contracts before proving them (rattle-fuzz)"),
+        ("mcp", "MCP server: templates, checking, brief for agents (rattle-mcp)"),
     ):
         p = sub.add_parser(name, help=help_text, add_help=False)
         p.add_argument("rest", nargs=argparse.REMAINDER)
@@ -349,6 +479,8 @@ def _make_delegate(name: str):
             from .review.cli import main as tool_main
         elif name == "fuzz":
             from .fuzz.cli import main as tool_main
+        elif name == "mcp":
+            from .mcp.cli import main as tool_main
         else:
             from .scan.cli import main as tool_main
         return tool_main(args.rest)

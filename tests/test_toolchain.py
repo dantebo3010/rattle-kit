@@ -110,6 +110,8 @@ class TestAgentEaseAudit(unittest.TestCase):
             ("toolchain", "check"), ("toolchain", "install"),
             ("ensures", "scan"), ("gate",), ("review",), ("scan",),
             ("fuzz", "run"), ("fuzz", "gen"),
+            ("certify", "issue"), ("certify", "verify"), ("abi",),
+            ("mcp",),
         ):
             self.assertIn("--json", self._help(*argv), argv)
 

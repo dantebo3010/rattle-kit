@@ -50,6 +50,10 @@ rattle-kit render myscene/scene.json --samples 128 --denoise
 rattle-kit fuzz run spec.json    # falsify the contract before proving it
 rattle-kit toolchain check       # platform, tools, exact fix commands
 rattle-kit toolchain install --dry-run   # pinned install plan, no downloads
+rattle-kit certify issue contract.md --evidence tested=results.json --output cert.json
+rattle-kit certify verify cert.json      # recompute hashes, fail on tampering
+rattle-kit abi spec.json --out dropin/   # C-ABI scaffold: header, guards, reference
+rattle-kit mcp                           # MCP server for coding agents (stdio)
 ```
 
 `bench` compares implementations of the same spec, the way the
@@ -106,6 +110,38 @@ clone of the Rattle repository documented above; no unknown
 binaries, ever. The compiler itself stays what it is: research
 preview, x86-64 Linux only, hours to build.
 
+`certify` emits a proof certificate: a JSON receipt binding a
+contract file to its evidence files (test, fuzz, bench, or
+proof-checker results) by SHA-256, with tool versions, a timestamp,
+and a claims list where every claim is labelled by how it was
+actually established: `proved`, `tested`, `fuzzed`, or
+`benchmarked`. The honesty rule is enforced, not documented: a
+claim needs matching evidence, and `proved` evidence must record
+`"proof_checked": true`, so tests can never be dressed up as proof.
+`certify verify` recomputes every hash and fails on tampering,
+missing evidence, or unbacked claims. The certificate digest is
+tamper-evidence, not a cryptographic identity signature, and the
+certificate says so itself. Example in `examples/certify/`.
+
+`abi` generates a C-ABI drop-in scaffold from a spec JSON naming
+functions, types, and preconditions: a C header with declarations,
+documented preconditions, and a synthesized
+`<fn>_preconditions_hold` boundary guard per function; a Python
+reference stub that checks preconditions at runtime before raising
+`NotImplementedError`; and a README with the drop-in path. Output
+is deterministic, same spec byte-identical files. Honest limit: a
+scaffold, not a compiled verified binary. Until a Rattle backend
+emits C-ABI objects, the guard and reference checks are the
+contract made executable at the boundary. Example spec, a varint
+decoder, in `examples/abi/`.
+
+`mcp` is the rattle-mcp server vendored in: dependency-free MCP
+over stdio (JSON-RPC 2.0, implemented by hand) giving coding
+agents contract templates, a contract checker, the contract-first
+brief, and the family list mid-task. Point Claude Code or Codex at
+`rattle-kit mcp`; `rattle-kit mcp --json` prints server info and
+exits instead of serving.
+
 Run `rattle-kit <subcommand> --help` for each tool's full options.
 The standalone repos (rattle-ensures, rattle-gate, rattle-review,
 rattle-scan) remain available if you want just one piece.
@@ -128,6 +164,10 @@ rattle-kit bench bench.json --json  # exit 0 outputs match, 1 mismatch, 2 bad co
 rattle-kit doctor --json            # exit 0 no failures, 1 blocking failure
 rattle-kit scene check scene.json --json  # exit 0 spec ok, 1 errors, 2 bad spec
 rattle-kit render scene.json --json # exit 0 rendered, 1 failed, 3 no Blender
+rattle-kit certify issue contract.md --evidence tested=results.json --output cert.json --json # exit 0 issued, 2 unbacked claim
+rattle-kit certify verify cert.json --json # exit 0 matches, 1 tampered/missing, 2 bad cert
+rattle-kit abi spec.json --out dropin/ --json # exit 0 scaffolded, 2 bad spec
+rattle-kit mcp --json               # server info; bare `mcp` serves JSON-RPC on stdio
 ```
 
 Falsify before you prove, never weaken a contract silently, and
