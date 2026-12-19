@@ -62,6 +62,7 @@ rattle-kit pkg init registry/            # local registry, seeded, hash-pinned
 rattle-kit pkg verify --registry registry/  # recompute hashes, fail on tampering
 rattle-kit lsp                           # language server for contract markdown (stdio)
 rattle-kit conformance                   # spec-by-tests corpus, pass/fail per case
+rattle-kit playground                    # offline contract playground page (playground.html)
 ```
 
 `bench` compares implementations of the same spec, the way the
@@ -264,6 +265,7 @@ rattle-kit pkg search parser --json # seed library; add --registry <dir> for a l
 rattle-kit pkg verify --json        # exit 0 hashes match, 1 tampered/missing, 2 no registry
 rattle-kit lsp --json               # server info; bare `lsp` serves LSP on stdio
 rattle-kit conformance --json       # exit 0 corpus passes, 1 mismatch, 2 bad corpus
+rattle-kit playground --json        # exit 0 page written, 1 exists (use --force), 2 bad path
 ```
 
 Falsify before you prove, never weaken a contract silently, and
@@ -293,14 +295,45 @@ unreadable path. `--json` for CI.
 
 ## GitHub Action
 
+One composite action runs the whole CI gate: `gate` (a sensitive
+change needs evidence), `lint` (contracts say enough to review),
+and `fmt --check` (canonical contract layout), with one JSON
+summary output.
+
 ```yaml
-- uses: gsing120/rattle-kit@v1
-  with:
-    path: .
+name: rattle
+on: [push, pull_request]
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # so the gate base ref exists
+      - id: rattle
+        uses: gsing120/rattle-kit@v0.10.0
+        with:
+          path: .
+          contracts-path: contracts
+          base-ref: origin/main   # empty means HEAD~1, else gate skips
+          fail-level: error       # error | warning | never
+      - run: echo '${{ steps.rattle.outputs.summary-json }}'
 ```
 
-Fails the build if a contract loses its Requires, Ensures, or
-Assumptions section. Structural only; see limits below.
+Outputs: `summary-json` (per-check reports), `ok`, `errors`,
+`warnings`. Heuristic checks only; a green run proves no contract
+true. See limits below.
+
+## Editor and playground
+
+- `editors/vscode/`: VS Code scaffold, contract markdown
+  highlighting plus live diagnostics from `rattle-kit lsp` over
+  stdio, no build step. Install-from-source steps in its README.
+- `rattle-kit playground`: writes one self-contained
+  `playground.html`, zero external requests. Paste a contract, get
+  lint-style feedback offline (missing sections, trivial ensures,
+  vague words, missing rejection, placeholders). A heuristic subset
+  of `rattle-kit lint`; nothing pasted leaves the machine.
 
 ## How to work with an AI agent on Rattle
 

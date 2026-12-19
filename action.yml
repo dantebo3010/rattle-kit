@@ -1,22 +1,69 @@
-name: rattle-kit check
+name: rattle-kit
 description: >-
-  Verify a contract-first Rattle project scaffold and that every
-  contract carries Requires, Ensures and Assumptions sections.
-  Structural check only; it proves nothing about any code.
+  Contract-first CI for Rattle projects: gate (sensitive changes need
+  evidence), lint (contracts say enough to review), and fmt --check
+  (canonical contract layout), with one JSON summary output.
+  Heuristic checks only; a green run proves no contract true.
 inputs:
   path:
-    description: Project directory to check
+    description: Repository root to check
     required: false
     default: "."
+  contracts-path:
+    description: Contracts directory for lint/fmt (default, the path input)
+    required: false
+    default: ""
+  base-ref:
+    description: >-
+      Git base ref for the gate diff, e.g. origin/main. Empty means
+      HEAD~1 when present, otherwise the gate is reported as skipped.
+      Use actions/checkout with fetch-depth: 0 so the ref exists.
+    required: false
+    default: ""
+  fail-level:
+    description: "error (default), warning (also fail on lint warnings), or never (report only)"
+    required: false
+    default: "error"
+  python-version:
+    description: Python version for setup-python
+    required: false
+    default: "3.12"
+outputs:
+  summary-json:
+    description: JSON summary with per-check reports, errors, and warnings
+    value: ${{ steps.rattle.outputs.summary-json }}
+  ok:
+    description: "true when no errors were found"
+    value: ${{ steps.rattle.outputs.ok }}
+  errors:
+    description: Error count across gate, lint, and fmt
+    value: ${{ steps.rattle.outputs.errors }}
+  warnings:
+    description: Lint warning count
+    value: ${{ steps.rattle.outputs.warnings }}
 runs:
   using: composite
   steps:
     - uses: actions/setup-python@v5
       with:
-        python-version: "3.12"
+        python-version: ${{ inputs.python-version }}
     - name: Install rattle-kit
       shell: bash
-      run: pip install "${{ github.action_path }}"
-    - name: Check contract structure
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: pip install "$ACTION_PATH"
+    - name: gate + lint + fmt --check
+      id: rattle
       shell: bash
-      run: rattle-kit check "${{ inputs.path }}"
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        RATTLE_PATH: ${{ inputs.path }}
+        RATTLE_CONTRACTS: ${{ inputs.contracts-path }}
+        RATTLE_BASE: ${{ inputs.base-ref }}
+        RATTLE_FAIL: ${{ inputs.fail-level }}
+      run: |
+        args=(--path "$RATTLE_PATH" --base-ref "$RATTLE_BASE" --fail-level "$RATTLE_FAIL")
+        if [ -n "$RATTLE_CONTRACTS" ]; then
+          args+=(--contracts-path "$RATTLE_CONTRACTS")
+        fi
+        python "$ACTION_PATH/scripts/rattle_ci.py" "${args[@]}"

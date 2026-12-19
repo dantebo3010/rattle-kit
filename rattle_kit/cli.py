@@ -463,6 +463,26 @@ def _cmd_conformance(args) -> int:
     return 0 if report["ok"] else 1
 
 
+def _cmd_playground(args) -> int:
+    from .playground import write_playground
+    try:
+        report = write_playground(Path(args.output), force=args.force)
+    except FileExistsError as exc:
+        print(f"rattle-kit playground: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"rattle-kit playground: could not write {args.output}: {exc}\n"
+              "fix: pass a writable --output path", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"rattle-kit playground: wrote {report['path']} "
+              f"({report['bytes']} bytes, zero external requests). "
+              "Open it in a browser; heuristic feedback only.")
+    return 0
+
+
 _DELEGATED = ("ensures", "gate", "review", "scan", "fuzz", "mcp")
 
 
@@ -652,6 +672,17 @@ def main(argv: list[str] | None = None) -> int:
     p_conf.add_argument("--json", action="store_true",
                         help="machine-readable output")
     p_conf.set_defaults(func=_cmd_conformance)
+
+    p_play = sub.add_parser(
+        "playground",
+        help="write a self-contained offline contract playground page")
+    p_play.add_argument("--output", default="playground.html",
+                        help="HTML file to write (default: playground.html)")
+    p_play.add_argument("--force", action="store_true",
+                        help="overwrite an existing file")
+    p_play.add_argument("--json", action="store_true",
+                        help="machine-readable output")
+    p_play.set_defaults(func=_cmd_playground)
 
     # Vendored sibling tools, one toolchain: each delegates to the
     # subpackage copied from its standalone repo (same author, MIT),
