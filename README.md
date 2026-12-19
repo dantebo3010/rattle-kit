@@ -74,7 +74,26 @@ rattle-kit lemma suggest contracts/auth.md --json        # seed lemmas worth dep
 rattle-kit lemma check contracts/auth.md --json          # missing constant-time / effects gaps
 rattle-kit keyring init --json                           # encrypted vault (passphrase from env)
 rattle-kit keyring serve                                 # org.freedesktop.secrets daemon
+rattle-kit oracle contracts/parser.md --target parser:decode --json  # minimal counterexample + repair diff
+rattle-kit oracle repair contracts/parser.md --apply     # safe mechanical repairs, re-checked
+rattle-kit hole contracts/ --json                        # typed holes, classified, ranked fillings
+rattle-kit hole fill contracts/ --apply                  # fill mechanical holes only
+rattle-kit abi import include/varint.h --out contracts/  # C header -> contract stubs + spec
+rattle-kit assumed . --json                              # @assumed slider, fails if expired/undated
+rattle-kit target spec.json --json                       # c11/wasm/arm64/x86_64 build plans, honest status
 ```
+
+Top-60% optimistic plan, shipped in v0.14.0: counterexample oracle
+with shrinking and one-call mechanical repair, typed holes with
+ranked candidates, `abi import` turning C headers into contract
+stubs (preconditions are TODO holes, never invented), the
+verification slider (`assumed < tested < fuzzed < proved`) with
+`@assumed(review-by: YYYY-MM-DD)` expiry enforced in CI and in
+certify, Secret/effects lint rules RK015-RK018 (secrets never
+logged/returned, constant-time comparison, declared bounded
+effects), and multi-target build plans labelled scaffold vs
+planned. Probing and lint are heuristics; no counterexample found
+is not proof, and no target plan is a built artifact.
 
 `bench` compares implementations of the same spec, the way the
 verified zlib was compared against libdeflate: a JSON (or TOML)
@@ -367,6 +386,12 @@ rattle-kit lemma suggest contracts/auth.md --json  # ranked seed lemmas + reason
 rattle-kit lemma check contracts/auth.md --json    # exit 0 no gaps, 1 LK001/LK002 findings, 2 bad path
 rattle-kit keyring list --json                      # metadata only, never values; passphrase from env
 rattle-kit keyring serve --json                     # daemon info; bare `serve` claims org.freedesktop.secrets
+rattle-kit oracle contracts/x.md --target mod:fn --json  # exit 0 no counterexample, 1 counterexample/findings, 2 bad input
+rattle-kit oracle repair contracts/x.md --json      # diff only; add --apply to write
+rattle-kit hole contracts/ --json                   # exit 0 no holes, 1 holes found
+rattle-kit abi import x.h --json                    # contract stubs + spec, TODO preconditions
+rattle-kit assumed . --json                         # exit 0 current, 1 expired/undated assumption
+rattle-kit target spec.json --json                  # per-target plans with honest status
 ```
 
 Falsify before you prove, never weaken a contract silently, and

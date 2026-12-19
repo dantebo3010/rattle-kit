@@ -31,7 +31,8 @@ from . import __version__
 
 SCHEMA = "rattle-kit/certificate"
 SCHEMA_VERSION = 1
-STATUSES = ("proved", "tested", "fuzzed", "benchmarked")
+STATUSES = ("assumed", "tested", "fuzzed", "benchmarked", "proved")
+LEVELS = STATUSES  # verification slider, weakest to strongest
 
 
 class CertifyError(Exception):
@@ -96,9 +97,10 @@ def issue_certificate(contract: Path, contract_display: str,
     """
     if not contract.is_file():
         raise CertifyError(f"contract file not found: {contract_display}")
-    if not evidence:
+    if not evidence and not all(c[0] == "assumed" for c in claims):
         raise CertifyError(
-            "no evidence given; a certificate with no evidence certifies nothing"
+            "no evidence given; only assumed claims may ride without "
+            "evidence, and they must carry a review date in the contract"
         )
     entries = [_evidence_entry(kind, path, display)
                for kind, path, display in evidence]
@@ -115,6 +117,10 @@ def issue_certificate(contract: Path, contract_display: str,
             raise CertifyError(
                 f"unknown claim status {status!r}; use one of {', '.join(STATUSES)}"
             )
+        if status == "assumed":
+            claim_list.append({"text": text.strip(), "status": status,
+                               "evidence_sha256": []})
+            continue
         if status not in by_kind:
             raise CertifyError(
                 f"claim marked {status!r} but no {status} evidence attached; "
@@ -145,7 +151,7 @@ def issue_certificate(contract: Path, contract_display: str,
         "evidence": entries,
         "claims": claim_list,
         "limits": (
-            "Statuses say how each claim was established; tested, fuzzed "
+            "Statuses say how each claim was established; assumed, tested, fuzzed "
             "and benchmarked are not proved. Rattle is a research preview."
         ),
     }
@@ -233,6 +239,8 @@ def verify_certificate(cert_path: Path, root: Path | None = None) -> dict:
         status = claim.get("status")
         if status not in STATUSES:
             fail("bad-status", f"claim has unknown status {status!r}")
+        elif status == "assumed":
+            pass  # slider bottom: labelled, evidence-free by design
         elif status not in kinds_present:
             fail("unbacked-claim",
                  f"claim marked {status!r} with no {status} evidence: "

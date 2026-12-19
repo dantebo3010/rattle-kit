@@ -677,11 +677,132 @@ def _cmd_keyring(args) -> int:
     return 0
 
 
+
+def _cmd_oracle(args) -> int:
+    from .oracle import OracleError, repair_contract, run_oracle
+    try:
+        if getattr(args, "repair", False):
+            report = repair_contract(Path(args.contract), apply=args.apply)
+        else:
+            report = run_oracle(Path(args.contract), target=args.target,
+                                spec=Path(args.spec) if args.spec else None)
+    except OracleError as exc:
+        print(f"rattle-kit oracle: {exc}\nfix: pass a contract file and --target module:fn", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2, default=str))
+    elif getattr(args, "repair", False):
+        print(report["diff"] or "rattle-kit oracle: nothing to repair")
+        print(f"applied: {report['applied'] or 'none'} written={report['written']}")
+    else:
+        probe = report.get("probe")
+        if probe and not probe["ok"]:
+            ce = probe["counterexample"]
+            print(f"counterexample: {ce['inputs']} -> {ce['error']}")
+        for r in report["repairs"]:
+            print(r["diff"])
+        print(f"rattle-kit oracle: {'OK' if report['ok'] else 'findings'}; {report['limits']}")
+    return 0 if report["ok"] else 1
+
+
+def _cmd_hole(args) -> int:
+    from .hole import HoleError, fill_holes, find_holes
+    try:
+        report = fill_holes(Path(args.path), apply=args.apply) \
+            if getattr(args, "fill", False) else find_holes(Path(args.path))
+    except HoleError as exc:
+        print(f"rattle-kit hole: {exc}\nfix: pass a file or directory", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for h in report["holes"]:
+            print(f"{h['file']}:{h['line']} [{h['type']}] {h['text']}")
+            for c in h["candidates"]:
+                print(f"  candidate: {c}")
+        print(f"rattle-kit hole: {report['count']} hole(s)"
+              + (f", filled {len(report.get('filled', []))}" if report.get("filled") else ""))
+    return 0 if report["ok"] else 1
+
+
+def _cmd_assumed(args) -> int:
+    from datetime import date as _date
+    from .assumed import AssumedError, scan_assumed
+    try:
+        today = _date.fromisoformat(args.today) if args.today else None
+        report = scan_assumed(Path(args.path), today=today)
+    except (AssumedError, ValueError) as exc:
+        print(f"rattle-kit assumed: {exc}\nfix: pass a path; mark assumptions @assumed(review-by: YYYY-MM-DD)", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for a in report["assumptions"]:
+            print(f"{a['file']}:{a['line']} [{a['status']}] review-by={a['review_by']} {a['text']}")
+        print(f"rattle-kit assumed: {report['count']} assumption(s), "
+              f"{report['expired_or_undated']} expired/undated")
+    return 0 if report["ok"] else 1
+
+
+def _cmd_target(args) -> int:
+    from .target import TargetError, build_plans
+    try:
+        report = build_plans(Path(args.spec), targets=args.target or None)
+    except TargetError as exc:
+        print(f"rattle-kit target: {exc}\nfix: pass an abi spec JSON, see examples/abi/", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for plan in report["plans"]:
+            print(f"{plan['target']} ({plan['triple']}) [{plan['status']}] {plan['note']}")
+            for c in plan["commands"]:
+                print(f"  {c}")
+        print(f"rattle-kit target: {report['limits']}")
+    return 0
+
+
+def _cmd_abi_import(argv) -> int:
+    import argparse as _ap
+    from .abi import AbiError, import_header
+    parser = _ap.ArgumentParser(prog="rattle-kit abi import")
+    parser.add_argument("header")
+    parser.add_argument("--out", default=None, help="write stubs + spec.json here")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        report = import_header(Path(args.header))
+    except AbiError as exc:
+        print(f"rattle-kit abi import: {exc}", file=sys.stderr)
+        return 2
+    if args.out:
+        out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
+        (out / "spec.json").write_text(json.dumps(report["spec"], indent=2) + "\n")
+        for fn, stub in zip(report["spec"]["functions"], report["stubs"]):
+            (out / f"{fn['name']}.contract.md").write_text(stub)
+        report["written_to"] = str(out)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for fn in report["spec"]["functions"]:
+            print(f"{fn['name']} -> {fn['return']} ({len(fn['params'])} params) stub ready")
+        for sk in report["skipped"]:
+            print(f"skipped {sk['function']}: {sk['reason']}")
+        print(f"rattle-kit abi import: {report['limits']}")
+    return 0 if report["ok"] else 1
+
+
 _DELEGATED = ("ensures", "gate", "review", "scan", "fuzz", "mcp")
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:2] == ["abi", "import"]:
+        return _cmd_abi_import(argv[2:])
+    if argv[:2] == ["oracle", "repair"]:
+        argv = ["oracle", "--repair"] + argv[2:]
+    if argv[:2] == ["hole", "fill"]:
+        argv = ["hole", "--fill"] + argv[2:]
     if argv and argv[0] in _DELEGATED:
         # Dispatch directly so the vendored tool sees its own flags,
         # including --help, exactly as the standalone CLI would.
@@ -990,6 +1111,37 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--json", action="store_true",
                        help="machine-readable output")
         p.set_defaults(func=_cmd_keyring)
+
+
+    p_oracle = sub.add_parser("oracle", help="counterexample oracle; 'oracle repair <contract> [--apply]' for mechanical repairs")
+    p_oracle.add_argument("contract", nargs="?", default=None)
+    p_oracle.add_argument("--target", default=None, help="module:fn to probe")
+    p_oracle.add_argument("--spec", default=None, help="fuzz spec JSON")
+    p_oracle.add_argument("--apply", action="store_true")
+    p_oracle.add_argument("--repair", action="store_true", help=argparse.SUPPRESS)
+    p_oracle.add_argument("--json", action="store_true")
+    p_oracle.set_defaults(func=_cmd_oracle, oracle_command="check")
+
+    p_hole = sub.add_parser("hole", help="find/classify typed holes; 'hole fill <path> [--apply]'")
+    p_hole.add_argument("path", nargs="?", default=".")
+    p_hole.add_argument("--apply", action="store_true")
+    p_hole.add_argument("--fill", action="store_true", help=argparse.SUPPRESS)
+    p_hole.add_argument("--json", action="store_true")
+    p_hole.set_defaults(func=_cmd_hole, hole_command="find")
+
+    p_asm = sub.add_parser("assumed", help="list @assumed markers, fail if expired/undated")
+    p_asm.add_argument("path", nargs="?", default=".")
+    p_asm.add_argument("--today", default=None, help="YYYY-MM-DD override")
+    p_asm.add_argument("--json", action="store_true")
+    p_asm.set_defaults(func=_cmd_assumed)
+
+    p_tgt = sub.add_parser("target", help="multi-target build plans from an abi spec")
+    p_tgt.add_argument("spec", help="abi spec JSON")
+    p_tgt.add_argument("--target", action="append",
+                       choices=("c11", "wasm", "arm64", "x86_64"),
+                       help="repeatable; default all")
+    p_tgt.add_argument("--json", action="store_true")
+    p_tgt.set_defaults(func=_cmd_target)
 
     # Vendored sibling tools, one toolchain: each delegates to the
     # subpackage copied from its standalone repo (same author, MIT),

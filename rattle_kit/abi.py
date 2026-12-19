@@ -308,3 +308,90 @@ def generate(spec: dict, out_dir: Path, force: bool = False) -> list[Path]:
         path.write_text(content, encoding="utf-8")
         written.append(path)
     return written
+
+
+_C_TO_SPEC = {v: k for k, v in C_TYPES.items()}
+_C_TO_SPEC.update({
+    "char": "i8", "unsigned char": "u8", "short": "i16",
+    "unsigned short": "u16", "int": "i32", "unsigned int": "u32",
+    "unsigned": "u32", "long": "i64", "unsigned long": "u64",
+    "long long": "i64", "unsigned long long": "u64",
+    "size_t": "usize", "ptrdiff_t": "isize", "void": "void",
+    "const char *": "cstr", "char *": "mut_bytes",
+    "const uint8_t *": "bytes", "uint8_t *": "mut_bytes",
+    "const void *": "bytes", "void *": "mut_bytes",
+    "uint64_t *": "mut_bytes", "uint32_t *": "mut_bytes",
+    "int *": "mut_bytes", "size_t *": "mut_bytes",
+    "const uint32_t *": "bytes", "const uint64_t *": "bytes",
+})
+_DECL = re.compile(
+    r"^\s*(?:extern\s+)?(?P<ret>[A-Za-z_][\w\s\*]*?)\s+"
+    r"(?P<name>[A-Za-z_]\w*)\s*\((?P<params>[^)]*)\)\s*;", re.M)
+
+
+def _spec_type(c_type: str) -> str | None:
+    norm = " ".join(c_type.replace("*", " *").split())
+    return _C_TO_SPEC.get(norm) or _C_TO_SPEC.get(norm.replace(" *", " *"))
+
+
+def import_header(path: Path) -> dict:
+    """Parse C declarations into contract stubs + an abi spec.
+
+    Preconditions are holes to fill, marked TODO, never invented.
+    Unknown types are reported, not guessed.
+    """
+    if not path.is_file():
+        raise AbiError(f"header not found: {path}")
+    text = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(
+        encoding="utf-8", errors="replace"), flags=re.S)
+    functions, skipped = [], []
+    for m in _DECL.finditer(text):
+        ret_raw = " ".join(m.group("ret").split())
+        if ret_raw in ("typedef", "struct", "enum", "union"):
+            continue
+        ret = _spec_type(ret_raw)
+        params, ok = [], True
+        raw_params = m.group("params").strip()
+        if raw_params and raw_params != "void":
+            for i, raw in enumerate(raw_params.split(",")):
+                raw = raw.strip()
+                pm = re.match(r"^(.*?[\s\*])([A-Za-z_]\w*)$", raw)
+                if pm:
+                    ptype_raw, pname = pm.group(1), pm.group(2)
+                else:
+                    ptype_raw, pname = raw, f"arg{i}"
+                ptype = _spec_type(ptype_raw)
+                if ptype is None or ptype == "void":
+                    ok = False
+                    skipped.append({"function": m.group("name"),
+                                    "reason": f"unknown parameter type {ptype_raw.strip()!r}"})
+                    break
+                params.append({"name": pname, "type": ptype})
+        if ret is None:
+            skipped.append({"function": m.group("name"),
+                            "reason": f"unknown return type {ret_raw!r}"})
+            continue
+        if ok:
+            functions.append({"name": m.group("name"), "return": ret,
+                              "params": params, "preconditions": [],
+                              "ensures": []})
+    name = re.sub(r"\W", "_", path.stem) or "imported"
+    stubs = []
+    for fn in functions:
+        plist = ", ".join(f"{p['name']}: {p['type']}" for p in fn["params"])
+        stubs.append(
+            f"# Contract: {fn['name']}({plist}) -> {fn['return']}\n\n"
+            "## Requires\n\n"
+            "- TODO: precondition for every parameter, with bounds\n\n"
+            "## Ensures\n\n"
+            "- invalid input is rejected with no partial effects (default deny)\n"
+            "- TODO: exact return guarantee\n\n"
+            "## Failure modes\n\n"
+            "- invalid input is rejected; no state changes on rejection\n\n"
+            "## Assumptions\n\n"
+            "- imported from C header; caller obeys the C ABI\n")
+    return {"ok": bool(functions), "name": name,
+            "spec": {"name": name, "functions": functions},
+            "stubs": stubs, "skipped": skipped,
+            "limits": "declarations parsed textually; preconditions are "
+                      "holes to fill, nothing is proved"}
