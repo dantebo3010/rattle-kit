@@ -121,7 +121,7 @@ class TestLint(unittest.TestCase):
 class TestPkg(unittest.TestCase):
     def test_seed_library_shipped_and_verifies(self):
         report = list_packages(None)
-        self.assertEqual(report["count"], 12)
+        self.assertEqual(report["count"], 14)
         self.assertTrue(all(p["claims"] for p in report["packages"]))
         self.assertTrue(verify_registry(None)["ok"])
         self.assertGreaterEqual(list_packages(None, "token")["count"], 1)
@@ -130,7 +130,7 @@ class TestPkg(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             reg = Path(tmp) / "reg"
             report = init_registry(reg)
-            self.assertEqual(report["seeded"], 12)
+            self.assertEqual(report["seeded"], 14)
             self.assertTrue(verify_registry(reg)["ok"])
             src = Path(tmp) / "my-contract.md"
             src.write_text(STRONG)

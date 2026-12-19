@@ -36,3 +36,7 @@ Limit how often a subject may perform an operation, fairly and without the limit
 - Admission count per subject respects the bound under concurrent requests, not just sequential ones.
 - State size stays bounded regardless of the number of distinct keys presented.
 - Window arithmetic is overflow-free and monotonic-clock based.
+
+## Depends on
+
+- lemma:effects-boundary - the monotonic clock is a declared effect

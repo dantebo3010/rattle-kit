@@ -36,3 +36,8 @@ Let a locked-out user regain access without giving an attacker a cheaper way in 
 - A password changes only on presentation of a live, unused token bound to that account.
 - Token guessing succeeds with at most negligible probability within the rate limits and lifetime.
 - After reset, no previously issued session or token remains valid.
+
+## Depends on
+
+- lemma:constant-time-compare - token comparison and enumeration responses must not leak timing
+- lemma:rate-limiter - bounded guessing is a rate limit per account and source

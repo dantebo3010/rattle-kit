@@ -36,3 +36,8 @@ Issue, rotate, and revoke login sessions so a stolen or fixated session id canno
 - Every accepted session id was issued by the server, is unexpired, and has not been revoked or rotated away.
 - After a rotation event, the previous id is accepted nowhere.
 - Expiry and revocation checks happen on every authenticated request, with no cached bypass.
+
+## Depends on
+
+- lemma:constant-time-compare - session id comparison must not leak timing
+- lemma:effects-boundary - clock and randomness for expiry and id generation are declared effects

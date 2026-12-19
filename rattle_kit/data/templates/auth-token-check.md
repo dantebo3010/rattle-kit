@@ -36,3 +36,8 @@ Verify a signed bearer token (JWT-style or opaque signed token) so that only gen
 - No accepted token exists that was not signed by a trusted key over its exact presented bytes.
 - Every claim acted on (subject, audience, expiry) comes from the verified payload, never from unverified header fields.
 - All rejection paths are reachable and total: malformed input cannot fall through to acceptance.
+
+## Depends on
+
+- lemma:constant-time-compare - signature comparison must not leak timing
+- lemma:effects-boundary - current time comes from a trusted clock, a declared effect

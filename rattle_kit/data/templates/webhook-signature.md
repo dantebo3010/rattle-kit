@@ -36,3 +36,8 @@ Accept incoming webhooks only from the real sender, exactly once, even though th
 - No event is acted on without a valid signature over its exact bytes and a fresh timestamp.
 - Each event id causes its effects at most once, under concurrent duplicate deliveries.
 - Rejection reveals nothing beyond a generic failure to unauthenticated callers.
+
+## Depends on
+
+- lemma:constant-time-compare - signature comparison must not leak timing
+- lemma:effects-boundary - idempotency bounds the effects each event may cause

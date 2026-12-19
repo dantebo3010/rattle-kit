@@ -36,3 +36,7 @@ Decide whether sandboxed code may perform an operation on a resource, denying by
 - Every allowed request matches an explicit policy entry for its canonicalized form.
 - Canonicalization is idempotent and agrees with the resource resolver on aliasing.
 - No sequence of allowed operations yields access outside the policy (non-amplification).
+
+## Depends on
+
+- lemma:effects-boundary - a permission is a declared effect set; deny anything undeclared

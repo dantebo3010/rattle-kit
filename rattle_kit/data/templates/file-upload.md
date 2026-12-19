@@ -36,3 +36,8 @@ Accept user-uploaded files without letting them execute, escape their storage ar
 - No accepted file's stored name contains a path separator or escapes the storage root.
 - Every accepted file parses as an allowlisted format under the validating parser.
 - Quota accounting is exact: concurrent uploads cannot collectively exceed the stated bound.
+
+## Depends on
+
+- lemma:untrusted-parser - uploaded files are attacker-controlled bytes
+- lemma:effects-boundary - storage writes and quotas are declared effects

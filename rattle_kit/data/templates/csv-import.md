@@ -36,3 +36,8 @@ Import spreadsheet data from untrusted files without formula injection, silent c
 - No stored or exported cell can be interpreted as a formula by spreadsheet software.
 - Every input row is accounted for: imported, or reported invalid with its row number.
 - Limits hold for any input encoding or quoting trick.
+
+## Depends on
+
+- lemma:untrusted-parser - imported files are attacker-controlled bytes
+- lemma:effects-boundary - partial writes are effects and must be declared

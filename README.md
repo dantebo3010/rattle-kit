@@ -68,6 +68,10 @@ rattle-kit classify diff --base main --json              # sensitivity + require
 rattle-kit classify route "format contracts and lint" --json  # cheapest sufficient tier
 rattle-kit gate --base main --classify --json            # gate plus classification
 rattle-kit lint contracts/ --classify --json             # lint plus classification
+rattle-kit lemma graph --json                            # seed library dependency graph
+rattle-kit lemma graph contracts/ --json                 # nodes, edges, order, missing, cycles
+rattle-kit lemma suggest contracts/auth.md --json        # seed lemmas worth depending on
+rattle-kit lemma check contracts/auth.md --json          # missing constant-time / effects gaps
 ```
 
 `bench` compares implementations of the same spec, the way the
@@ -202,10 +206,11 @@ and rejection, ensures weaker than requires. Heuristic only; it
 never judges whether a contract is true.
 
 `pkg` is the local package/lemma registry: content-addressed,
-offline, deterministic. It ships seeded with the 12 contract
+offline, deterministic. It ships seeded with the 14 contract
 templates (untrusted parser, auth token, money, sandbox, SQL,
 upload, rate limiter, webhook, session, password reset,
-pagination, CSV import), each registered by SHA-256 with its
+pagination, CSV import, effects boundary, constant-time compare),
+each registered by SHA-256 with its
 Ensures claims extracted verbatim. `pkg init` creates a local
 registry seeded from that library; `pkg add` registers a contract
 by hash (same name+version with a different hash is refused, bump
@@ -259,6 +264,32 @@ cold and 0.008s warm on the development machine. Honest limits:
 keyword/feature heuristics, not ML and not proof; a label says
 where to look first, never that anything is safe.
 
+`lemma` is the composition layer over the seed library. Contracts
+declare dependencies with a `## Depends on` section (one bullet
+each, first slug names the lemma, rest is the reason) or an inline
+`lemma:<name>` reference where a clause relies on it; a contract's
+name is its file stem. `lemma graph [paths...]` (default: the seed
+library) reports nodes, edges, a topological order with
+dependencies first, missing dependencies, and cycles, exiting 1
+on a cycle or a missing lemma. `lemma suggest <contract>` reuses
+the `classify` domain and risk scoring to rank seed lemmas worth
+depending on, each with its score and reasons, and prints the exact
+bullet to add. `lemma check <contract>` flags two heuristic gaps:
+secret, timing, or comparison talk with no constant-time clause or
+`lemma:constant-time-compare` dependency (LK001), and side effects
+(writes, network, time, randomness) with no `## Effects` section or
+`lemma:effects-boundary` dependency (LK002), each with evidence
+lines and a fix. The seed templates wire their real dependencies
+(auth token, webhook, password reset, and session contracts depend
+on constant-time compare; CSV import, file upload, sandbox, rate
+limiter, and webhook depend on the effects boundary), so the
+shipped graph is non-trivial, acyclic, and every seed template
+passes `lemma check`. Honest limits: dependency parsing is exact,
+but suggest and check are keyword heuristics, not proof; a clean
+graph never says a contract is true or a dependency discharged,
+and the constant-time template says plainly that a contract alone
+does not prove timing.
+
 Run `rattle-kit <subcommand> --help` for each tool's full options.
 The standalone repos (rattle-ensures, rattle-gate, rattle-review,
 rattle-scan) remain available if you want just one piece.
@@ -295,6 +326,9 @@ rattle-kit playground --json        # exit 0 page written, 1 exists (use --force
 rattle-kit classify contract contracts/parser.md --json  # domain/risk/tools + evidence, cached
 rattle-kit classify diff --base main --json  # per-file sensitivity + required evidence
 rattle-kit classify route "<task>" --json    # cheapest sufficient tier, with reasons
+rattle-kit lemma graph contracts/ --json     # exit 0 acyclic+resolved, 1 cycle/missing, 2 bad path
+rattle-kit lemma suggest contracts/auth.md --json  # ranked seed lemmas + reasons + bullet to add
+rattle-kit lemma check contracts/auth.md --json    # exit 0 no gaps, 1 LK001/LK002 findings, 2 bad path
 ```
 
 Falsify before you prove, never weaken a contract silently, and

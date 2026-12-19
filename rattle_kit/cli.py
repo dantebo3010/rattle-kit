@@ -484,6 +484,29 @@ def _cmd_pkg_verify(args) -> int:
     return 0 if report["ok"] else 1
 
 
+def _cmd_lemma(args) -> int:
+    from .lemma import LemmaError, format_result, lemma_check, lemma_graph, lemma_suggest
+    try:
+        if args.lemma_command == "graph":
+            result = lemma_graph(args.paths)
+        elif args.lemma_command == "suggest":
+            result = lemma_suggest(Path(args.contract), limit=args.limit)
+        else:  # check
+            result = lemma_check(Path(args.contract))
+    except LemmaError as exc:
+        print(f"rattle-kit lemma: {exc}", file=sys.stderr)
+        print("fix: pass contract markdown files, or no paths for the "
+              "seed library (rattle-kit lemma graph)", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(format_result(result))
+    if args.lemma_command == "suggest":
+        return 0
+    return 0 if result["ok"] else 1
+
+
 def _cmd_lsp(args) -> int:
     from .lsp import serve, server_info
     if args.json:
@@ -742,6 +765,35 @@ def main(argv: list[str] | None = None) -> int:
     p_pv.add_argument("--json", action="store_true", help="machine-readable output")
     p_pv.set_defaults(func=_cmd_pkg_verify)
 
+
+    p_lemma = sub.add_parser(
+        "lemma",
+        help="lemma graph, dependency suggestions, heuristic gap checks")
+    lemma_sub = p_lemma.add_subparsers(dest="lemma_command", required=True)
+    p_lg = lemma_sub.add_parser(
+        "graph",
+        help="dependency graph: nodes, edges, order, missing, cycles "
+             "(default: seed library)")
+    p_lg.add_argument("paths", nargs="*",
+                      help="contract files or directories (default: seed library)")
+    p_lg.add_argument("--json", action="store_true",
+                      help="machine-readable output")
+    p_lg.set_defaults(func=_cmd_lemma)
+    p_ls = lemma_sub.add_parser(
+        "suggest", help="rank seed lemmas worth depending on, with reasons")
+    p_ls.add_argument("contract", help="contract markdown file")
+    p_ls.add_argument("--limit", type=int, default=5,
+                      help="maximum suggestions (default: 5)")
+    p_ls.add_argument("--json", action="store_true",
+                      help="machine-readable output")
+    p_ls.set_defaults(func=_cmd_lemma)
+    p_lc = lemma_sub.add_parser(
+        "check",
+        help="flag missing constant-time / effects declarations (heuristic)")
+    p_lc.add_argument("contract", help="contract markdown file")
+    p_lc.add_argument("--json", action="store_true",
+                      help="machine-readable output")
+    p_lc.set_defaults(func=_cmd_lemma)
 
     p_lsp = sub.add_parser(
         "lsp", help="language server for contract markdown (stdio)")
