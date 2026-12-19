@@ -1,0 +1,22 @@
+name: rattle-kit check
+description: >-
+  Verify a contract-first Rattle project scaffold and that every
+  contract carries Requires, Ensures and Assumptions sections.
+  Structural check only; it proves nothing about any code.
+inputs:
+  path:
+    description: Project directory to check
+    required: false
+    default: "."
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Install rattle-kit
+      shell: bash
+      run: pip install "${{ github.action_path }}"
+    - name: Check contract structure
+      shell: bash
+      run: rattle-kit check "${{ inputs.path }}"

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rattle-kit"
+version = "0.1.0"
+description = "Scaffold and check contract-first Rattle projects: agent brief, contract templates for real security boundaries, structural checks."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = ["rattle", "formal-verification", "contracts", "security", "ai-agents"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security",
+    "Topic :: Software Development :: Testing",
+]
+
+[project.scripts]
+rattle-kit = "rattle_kit.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/gsing120/rattle-kit"
+Rattle = "https://github.com/anthropics/rattle"
+
+[tool.setuptools.packages.find]
+include = ["rattle_kit*"]
+
+[tool.setuptools.package-data]
+"rattle_kit.templates" = ["*.md"]
