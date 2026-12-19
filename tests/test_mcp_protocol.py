@@ -41,7 +41,8 @@ class TestCurrentStateless(unittest.TestCase):
         self.assertIn("serverInfo", listed)
         self.assertEqual({t["name"] for t in listed["tools"]},
                          {"get_contract_template", "check_contract",
-                          "brief_agent", "list_family"})
+                          "brief_agent", "list_family",
+                          "slice_contract", "edit_contract"})
         called = rpc("tools/call", {**META, "name": "brief_agent",
                                     "arguments": {}}, 3)["result"]
         self.assertEqual(called["resultType"], "complete")
@@ -94,7 +95,7 @@ class TestLegacy(unittest.TestCase):
         self.assertNotIn("resultType", init)
         self.assertEqual(rpc("ping", {}, 2)["result"], {})
         listed = rpc("tools/list", {}, 3)["result"]
-        self.assertEqual(len(listed["tools"]), 4)
+        self.assertEqual(len(listed["tools"]), 6)
         self.assertNotIn("resultType", listed)
         called = rpc("tools/call", {"name": "get_contract_template",
                                     "arguments": {"name": "auth"}}, 4)

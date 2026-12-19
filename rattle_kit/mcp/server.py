@@ -20,6 +20,7 @@ from . import __version__
 from .checker import check_contract
 from .family import BRIEF, FAMILY
 from .templates import TEMPLATES, get_template
+from ..slicing import edit_contract, slice_contract
 
 PROTOCOL_VERSION = "2024-11-05"  # legacy, handshake-based
 CURRENT_PROTOCOL_VERSION = "2026-07-28"  # stateless, discover-based
@@ -70,6 +71,38 @@ TOOLS = [
         "description": "List the rattle-* tools with URLs and descriptions.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "slice_contract",
+        "description": "Semantic slice: return only the contract sections "
+                       "relevant to a query, verbatim, with scores. Spend "
+                       "tokens on the clauses you need.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "markdown": {"type": "string"},
+                "query": {"type": "string"},
+                "max_sections": {"type": "integer", "default": 3},
+            },
+            "required": ["markdown", "query"],
+        },
+    },
+    {
+        "name": "edit_contract",
+        "description": "Structured edit: replace one named contract section "
+                       "body, return the full markdown plus lint re-check. "
+                       "Edit structure, not text offsets.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "markdown": {"type": "string"},
+                "section": {"type": "string",
+                            "description": "e.g. Requires, Ensures, "
+                                           "Failure modes, Assumptions"},
+                "new_body": {"type": "string"},
+            },
+            "required": ["markdown", "section", "new_body"],
+        },
+    },
 ]
 
 
@@ -91,6 +124,16 @@ def call_tool(name, arguments):
         return _text_result(json.dumps(result, indent=2))
     if name == "brief_agent":
         return _text_result(BRIEF)
+    if name == "slice_contract":
+        result = slice_contract(arguments.get("markdown", ""),
+                                arguments.get("query", ""),
+                                int(arguments.get("max_sections", 3)))
+        return _text_result(json.dumps(result, indent=2))
+    if name == "edit_contract":
+        result = edit_contract(arguments.get("markdown", ""),
+                               arguments.get("section", ""),
+                               arguments.get("new_body", ""))
+        return _text_result(json.dumps(result, indent=2))
     if name == "list_family":
         return _text_result(json.dumps(FAMILY, indent=2))
     return None  # unknown tool -> JSON-RPC error
@@ -158,7 +201,8 @@ def handle(request):
             "capabilities": {"tools": {}},
             "instructions": (
                 "Contract-first tools for Rattle: get_contract_template, "
-                "check_contract, brief_agent, list_family. Stateless: "
+                "check_contract, brief_agent, list_family, slice_contract, "
+                "edit_contract. Stateless: "
                 "send _meta with "
                 f"{META_PROTOCOL_VERSION}={CURRENT_PROTOCOL_VERSION} "
                 "on every request; no initialize handshake."),

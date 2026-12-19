@@ -762,6 +762,59 @@ def _cmd_target(args) -> int:
     return 0
 
 
+def _cmd_equiv(args) -> int:
+    from .equiv import EquivError, run_equiv
+    try:
+        report = run_equiv(Path(args.spec) if args.spec else None,
+                           args.old, args.new,
+                           seed=args.seed, rounds=args.rounds)
+    except EquivError as exc:
+        print(f"rattle-kit equiv: {exc}\nfix: pass --old module:fn --new module:fn, spec JSON optional", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    elif report["equivalent_on_tested_inputs"]:
+        print(f"rattle-kit equiv: equivalent on {report['cases_run']} tested inputs (evidence, not proof)")
+    else:
+        ce = report["counterexample"]
+        print(f"rattle-kit equiv: MISMATCH args={ce['args']} old={ce['old']} new={ce['new']}")
+    return 0 if report["equivalent_on_tested_inputs"] else 1
+
+
+def _cmd_receipt(args) -> int:
+    from .receipt import ReceiptError, build_receipt
+    try:
+        report = build_receipt(Path(args.directory))
+    except ReceiptError as exc:
+        print(f"rattle-kit receipt: {exc}\nfix: pass a project directory", file=sys.stderr)
+        return 2
+    if args.output:
+        Path(args.output).write_text(report["markdown"], encoding="utf-8")
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(report["markdown"], end="")
+    return 0 if not report["missing"] else 1
+
+
+def _cmd_infer(args) -> int:
+    from .infer import InferError, infer_module
+    try:
+        report = infer_module(Path(args.module))
+    except InferError as exc:
+        print(f"rattle-kit infer: {exc}\nfix: pass a Python module path", file=sys.stderr)
+        return 2
+    if args.output:
+        Path(args.output).write_text(report["markdown"], encoding="utf-8")
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(report["markdown"], end="")
+        print(f"rattle-kit infer: {report['function_count']} function(s), {report['holes']} hole(s) to fill")
+    return 0
+
+
+
 def _cmd_abi_import(argv) -> int:
     import argparse as _ap
     from .abi import AbiError, import_header
@@ -1142,6 +1195,28 @@ def main(argv: list[str] | None = None) -> int:
                        help="repeatable; default all")
     p_tgt.add_argument("--json", action="store_true")
     p_tgt.set_defaults(func=_cmd_target)
+
+
+    p_eq = sub.add_parser("equiv", help="differential-test old vs new implementation (strangler migration)")
+    p_eq.add_argument("spec", nargs="?", default=None, help="optional spec JSON with cases")
+    p_eq.add_argument("--old", required=True, help="module:fn")
+    p_eq.add_argument("--new", required=True, help="module:fn")
+    p_eq.add_argument("--seed", type=int, default=42)
+    p_eq.add_argument("--rounds", type=int, default=200)
+    p_eq.add_argument("--json", action="store_true")
+    p_eq.set_defaults(func=_cmd_equiv)
+
+    p_rc = sub.add_parser("receipt", help="one-page trust receipt: contracts, lint, certs, assumed, bench")
+    p_rc.add_argument("directory", nargs="?", default=".")
+    p_rc.add_argument("--output", default=None, help="also write markdown here")
+    p_rc.add_argument("--json", action="store_true")
+    p_rc.set_defaults(func=_cmd_receipt)
+
+    p_inf = sub.add_parser("infer", help="draft contract from Python hints/guards/docstrings, holes marked")
+    p_inf.add_argument("module", help="Python module path")
+    p_inf.add_argument("--output", default=None, help="also write markdown here")
+    p_inf.add_argument("--json", action="store_true")
+    p_inf.set_defaults(func=_cmd_infer)
 
     # Vendored sibling tools, one toolchain: each delegates to the
     # subpackage copied from its standalone repo (same author, MIT),

@@ -81,6 +81,9 @@ rattle-kit hole fill contracts/ --apply                  # fill mechanical holes
 rattle-kit abi import include/varint.h --out contracts/  # C header -> contract stubs + spec
 rattle-kit assumed . --json                              # @assumed slider, fails if expired/undated
 rattle-kit target spec.json --json                       # c11/wasm/arm64/x86_64 build plans, honest status
+rattle-kit equiv --old old:fn --new new:fn --json        # differential test, minimal counterexample
+rattle-kit receipt . --json                              # trust receipt: contracts/lint/certs/assumed/bench
+rattle-kit infer src/mod.py --json                       # inferred contract draft, holes marked
 ```
 
 Top-60% optimistic plan, shipped in v0.14.0: counterexample oracle
@@ -94,6 +97,20 @@ logged/returned, constant-time comparison, declared bounded
 effects), and multi-target build plans labelled scaffold vs
 planned. Probing and lint are heuristics; no counterexample found
 is not proof, and no target plan is a built artifact.
+
+Optimistic plan items 7-10 plus magic, shipped in v0.15.0:
+semantic slicing and structured editing over MCP (`slice_contract`
+returns only the sections relevant to a query, verbatim with scores;
+`edit_contract` replaces one named section and re-lints, both
+protocol versions), `equiv` differential-testing old vs new
+implementations on boundary + seeded-random inputs with a shrunk
+minimal counterexample and certificate-ready JSON (evidence for
+certify, not an equivalence proof), `receipt` aggregating contracts
+with hashes, lint, certificates, @assumed markers and bench configs
+into a one-page trust receipt that lists missing evidence instead of
+omitting it, and `infer` drafting contracts from type hints, guards,
+asserts and docstrings, marked INFERRED with explicit holes where
+the code says nothing.
 
 `bench` compares implementations of the same spec, the way the
 verified zlib was compared against libdeflate: a JSON (or TOML)
@@ -392,6 +409,9 @@ rattle-kit hole contracts/ --json                   # exit 0 no holes, 1 holes f
 rattle-kit abi import x.h --json                    # contract stubs + spec, TODO preconditions
 rattle-kit assumed . --json                         # exit 0 current, 1 expired/undated assumption
 rattle-kit target spec.json --json                  # per-target plans with honest status
+rattle-kit equiv --old old:fn --new new:fn --json   # exit 0 equivalent on tested inputs, 1 counterexample, 2 bad input
+rattle-kit receipt . --json                         # exit 0 nothing missing, 1 missing evidence listed, 2 bad path
+rattle-kit infer src/mod.py --json                  # inferred draft + holes; exit 0, 2 bad module
 ```
 
 Falsify before you prove, never weaken a contract silently, and
