@@ -136,7 +136,7 @@ class TestVscodeScaffold(unittest.TestCase):
         self.assertIn("publishDiagnostics", js)
         readme = (self.VSCODE / "README.md").read_text()
         self.assertIn("Install from source", readme)
-        self.assertIn("pip install rattle-kit", readme)
+        self.assertIn("pip install git+https://github.com/gsing120/rattle-kit", readme)
 
 
 class TestPlayground(unittest.TestCase):

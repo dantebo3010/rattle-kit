@@ -12,11 +12,10 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .checker import check
-from .scaffold import scaffold
 
 
 def _cmd_init(args: argparse.Namespace) -> int:
+    from .scaffold import scaffold
     target = Path(args.directory)
     try:
         created = scaffold(target, force=args.force)
@@ -38,6 +37,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
+    from .checker import check
     root = Path(args.directory)
     if not root.exists():
         print(f"rattle-kit: {root} does not exist\nfix: rattle-kit init {root}", file=sys.stderr)
@@ -55,6 +55,28 @@ def _cmd_check(args: argparse.Namespace) -> int:
             print(f"[ERROR] {finding.path} {finding.code}: {finding.message}")
         print(f"rattle-kit: {len(result.findings)} problem(s) found")
     return 0 if result.ok else 1
+
+
+def _cmd_demo(args: argparse.Namespace) -> int:
+    from .demo import run_demo
+    try:
+        report = run_demo(keep=args.keep)
+    except (OSError, FileExistsError) as exc:
+        print(f"rattle-kit demo: {exc}\nfix: pass --keep with a new directory", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for st in report["steps"]:
+            print(f"  {st['step']:<9} {st['seconds']:.3f}s")
+        print(f"rattle-kit demo: {'OK' if report['ok'] else 'FAILED'}, "
+              f"{report['contracts_checked']} contracts, lint errors "
+              f"{report['lint_errors']}, scan score {report['scan_score']}, "
+              f"total {report['total_seconds']:.3f}s")
+        print(report["limits"])
+        if report["kept"]:
+            print(f"Kept demo project at {report['root']}")
+    return 0 if report["ok"] else 1
 
 
 def _cmd_bench(args: argparse.Namespace) -> int:
@@ -1079,6 +1101,11 @@ def main(argv: list[str] | None = None) -> int:
     p_check.add_argument("directory", nargs="?", default=".", help="project directory (default: .)")
     p_check.add_argument("--json", action="store_true", help="machine-readable output")
     p_check.set_defaults(func=_cmd_check)
+
+    p_demo = sub.add_parser("demo", help="end-to-end smoke: init, check, lint, classify, scan, receipt")
+    p_demo.add_argument("--keep", default=None, metavar="DIR", help="keep demo project in DIR (must not exist or be empty)")
+    p_demo.add_argument("--json", action="store_true", help="machine-readable output")
+    p_demo.set_defaults(func=_cmd_demo)
 
     p_bench = sub.add_parser(
         "bench",

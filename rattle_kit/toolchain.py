@@ -138,8 +138,8 @@ def install_plan(report: dict, dest: str = "rattle") -> dict:
     steps = [
         {
             "step": "rattle-kit itself",
-            "command": "pip install rattle-kit",
-            "source": "PyPI, as documented in README.md",
+            "command": "pip install git+https://github.com/gsing120/rattle-kit",
+            "source": "GitHub; not on PyPI yet, as documented in README.md",
             "verify": "rattle-kit --version",
         },
     ]

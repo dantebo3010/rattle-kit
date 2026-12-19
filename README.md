@@ -17,15 +17,21 @@ boundary even looks like. That is the gap rattle-kit fills.
 
 ## Install
 
+Not on PyPI yet (publishing is a separate, explicit step). Install
+from GitHub, or from a clone:
+
 ```sh
-pip install rattle-kit
+pip install git+https://github.com/gsing120/rattle-kit
+# or: git clone https://github.com/gsing120/rattle-kit && pip install ./rattle-kit
+rattle-kit demo --json   # end-to-end smoke: init/check/lint/classify/scan/receipt
 ```
 
-Or from a clone: `pip install .` Dependency-free Python 3.9+.
+Dependency-free Python 3.9+.
 
 ## Usage
 
 ```sh
+rattle-kit demo                  # prove the toolchain works end to end
 rattle-kit init my-parser        # scaffold a project
 rattle-kit check my-parser       # verify scaffold + contract structure
 rattle-kit check my-parser --json
@@ -393,6 +399,7 @@ Every subcommand supports `--json`. Errors exit non-zero with a
 one-line `fix:` hint. Run in this order:
 
 ```sh
+rattle-kit demo --json              # exit 0 toolchain works end to end
 rattle-kit toolchain check --json   # exit 0 ready, 1 core tool missing
 rattle-kit init my-project          # exit 0 scaffolded, 1 already exists
 rattle-kit check my-project --json  # exit 0 structure ok, 1 findings, 2 bad path
@@ -494,6 +501,14 @@ reasons, excerpts, the exact dependency bullet, and the dependency
 closure in load order, so a harness checks the lemma cache before
 spending model or solver tokens. Ranking is heuristic; read the
 lemma before depending on it.
+
+v0.19.0: `demo` end-to-end smoke command (init, check, lint,
+classify, scan, receipt on a fresh scaffold, per-step timing,
+`--json`, `--keep DIR`), lazy CLI imports (startup about 96 ms to
+70 ms median on the build machine), parallel `doctor` probes with a
+5 s timeout, and install docs corrected: rattle-kit is not on PyPI
+yet, install from GitHub. Demo green means structure and heuristics
+pass on templates; nothing is proved.
 
 v0.18.0: MCP async tasks (`swarm_list`/`swarm_claim`/
 `swarm_complete` with lease check, both protocol revisions), the

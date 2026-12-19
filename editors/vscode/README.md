@@ -12,7 +12,7 @@ No build step and no npm dependencies: the extension is plain
 JavaScript with a minimal built-in LSP client.
 
 ```sh
-pip install rattle-kit            # provides `rattle-kit lsp`
+pip install git+https://github.com/gsing120/rattle-kit  # not on PyPI yet; provides `rattle-kit lsp`
 git clone https://github.com/gsing120/rattle-kit
 cp -r rattle-kit/editors/vscode ~/.vscode/extensions/rattle-contract-0.1.0
 ```

@@ -91,7 +91,7 @@ async function start(context) {
   proc.on("error", (err) => {
     vscode.window.showWarningMessage(
       `rattle-kit lsp failed to start (${err.message}). ` +
-      "Install rattle-kit or set rattleKit.command. fix: pip install rattle-kit");
+      "Install rattle-kit or set rattleKit.command. fix: pip install git+https://github.com/gsing120/rattle-kit");
     proc = null;
   });
   await request("initialize", {

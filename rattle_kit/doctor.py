@@ -26,7 +26,7 @@ def _check(name, status, detail, fix=""):
 
 def _run(argv, runner):
     try:
-        proc = runner(argv, capture_output=True, text=True, timeout=15)
+        proc = runner(argv, capture_output=True, text=True, timeout=5)
         return proc.returncode, (proc.stdout or "").strip()
     except (OSError, subprocess.TimeoutExpired):
         return None, ""
@@ -50,28 +50,37 @@ def run_checks(root: Path, which=shutil.which, runner=subprocess.run) -> list[di
             )
         )
 
-    git = which("git")
+    # git and gh probes are independent subprocesses; run them
+    # concurrently so doctor latency is max(probes), not sum(probes).
+    from concurrent.futures import ThreadPoolExecutor
+
+    git, gh = which("git"), which("gh")
+    probes = {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        if git:
+            probes["git"] = pool.submit(_run, [git, "--version"], runner)
+        if gh:
+            probes["gh"] = pool.submit(_run, [gh, "auth", "status"], runner)
+        results = {name: fut.result() for name, fut in probes.items()}
+
     if git:
-        code, out = _run([git, "--version"], runner)
+        code, out = results["git"]
         checks.append(_check("git", "pass", out or "git found"))
     else:
         checks.append(
             _check("git", "fail", "git not found on PATH", "install git; contracts and proofs live in version control")
         )
 
-    gh = which("gh")
     if not gh:
         checks.append(
             _check("gh", "warn", "GitHub CLI not found", "install gh to publish repos and review PRs from the terminal")
         )
+    elif results["gh"][0] == 0:
+        checks.append(_check("gh", "pass", "gh installed and authenticated"))
     else:
-        code, _ = _run([gh, "auth", "status"], runner)
-        if code == 0:
-            checks.append(_check("gh", "pass", "gh installed and authenticated"))
-        else:
-            checks.append(
-                _check("gh", "warn", "gh installed but not authenticated", "run: gh auth login")
-            )
+        checks.append(
+            _check("gh", "warn", "gh installed but not authenticated", "run: gh auth login")
+        )
 
     briefs = [name for name in ("AGENTS.md", "CLAUDE.md") if (root / name).exists()]
     if briefs:

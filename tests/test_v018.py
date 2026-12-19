@@ -232,7 +232,7 @@ class C11BackendTests(unittest.TestCase):
 class RegistryPrepTests(unittest.TestCase):
     def test_pyproject_metadata(self):
         text = (ROOT / "pyproject.toml").read_text()
-        for needle in ('name = "rattle-kit"', 'version = "0.18.0"',
+        for needle in ('name = "rattle-kit"', 'version = "0.19.0"',
                        "authors", "classifiers", "[project.urls]",
                        "Repository", "Issues",
                        'rattle-kit = "rattle_kit.cli:main"'):
@@ -244,7 +244,7 @@ class RegistryPrepTests(unittest.TestCase):
                        "examples"):
             self.assertIn(needle, manifest)
         init = (ROOT / "rattle_kit" / "__init__.py").read_text()
-        self.assertIn('__version__ = "0.18.0"', init)
+        self.assertIn('__version__ = "0.19.0"', init)
 
 
 if __name__ == "__main__":
