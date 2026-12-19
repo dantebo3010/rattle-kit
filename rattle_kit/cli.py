@@ -845,6 +845,94 @@ def _cmd_abi_import(argv) -> int:
     return 0 if report["ok"] else 1
 
 
+def _cmd_swarm(args) -> int:
+    from .swarm import Ledger, SwarmError
+    ledger = Ledger(args.ledger)
+    verb = args.swarm_command
+    try:
+        if verb == "init":
+            result = ledger.init(force=args.force)
+        elif verb == "add":
+            result = ledger.add(
+                args.title, contract=args.contract,
+                budget_tokens=args.budget_tokens,
+                budget_seconds=args.budget_seconds,
+                permissions=args.permission, acceptance=args.accept,
+                evidence_required=args.evidence_required, risk=args.risk)
+        elif verb == "claim":
+            result = ledger.claim(args.task, agent=args.agent,
+                                  model=args.model)
+        elif verb == "complete":
+            result = ledger.complete(
+                args.task, evidence=args.evidence,
+                spend_tokens=args.spend_tokens,
+                spend_seconds=args.spend_seconds, note=args.note)
+        elif verb == "fail":
+            result = ledger.fail(
+                args.task, reason=args.reason,
+                counterexample=args.counterexample,
+                spend_tokens=args.spend_tokens,
+                spend_seconds=args.spend_seconds)
+        elif verb == "list":
+            result = ledger.list_tasks(status=args.status)
+        elif verb == "events":
+            result = ledger.events(since=args.since, kind=args.kind,
+                                   task_id=args.task)
+        elif verb == "verify":
+            result = ledger.verify()
+        elif verb == "route":
+            result = ledger.route(task_id=args.task,
+                                  description=args.description)
+        elif verb == "handoff":
+            result = ledger.handoff(args.task)
+        else:  # pragma: no cover - argparse constrains verbs
+            return 2
+    except SwarmError as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc),
+                              "fix": exc.fix}, indent=2))
+        else:
+            print(f"rattle-kit swarm: {exc}", file=sys.stderr)
+            if exc.fix:
+                print(f"fix: {exc.fix}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(result, indent=2, default=str))
+    elif verb == "handoff":
+        print(result["brief"], end="")
+    elif verb == "list":
+        print(f"rattle-kit swarm: {result['summary']} in {result['ledger']}")
+        for task in result["tasks"]:
+            print(f"  {task['id']:<32} {task['status']:<10} "
+                  f"agent={task['agent'] or '-'} model={task['model'] or '-'} "
+                  f"spend={task['spend']} budget={task['budget']}")
+    elif verb == "events":
+        for event in result["events"]:
+            print(f"  #{event['seq']} {event['ts']} {event['kind']} "
+                  f"task={event['task_id'] or '-'}")
+        print(f"rattle-kit swarm: {result['count']} event(s) since {result['since']}")
+    elif verb == "verify":
+        print(f"rattle-kit swarm verify: {result['events_checked']} events, "
+              f"{'chain OK' if result['ok'] else 'TAMPERED'}")
+        for problem in result["problems"]:
+            print(f"  {problem}")
+    elif verb == "route":
+        print(f"rattle-kit swarm route: tier={result['tier']} "
+              f"budget={result['budget_estimate']}")
+        for reason in result["reasons"]:
+            print(f"  {reason}")
+    elif verb == "init":
+        print(f"rattle-kit swarm: ledger ready at {result['ledger']}")
+    else:
+        task = result["task"]
+        print(f"rattle-kit swarm: {task['id']} -> {task['status']}"
+              + (f" agent={task['agent']} model={task['model']}"
+                 if task["agent"] else ""))
+        for over in result.get("over_budget", []):
+            print(f"  OVER BUDGET {over}")
+    return 0 if result.get("ok", True) else 1
+
+
 _DELEGATED = ("ensures", "gate", "review", "scan", "fuzz", "mcp")
 
 
@@ -1217,6 +1305,87 @@ def main(argv: list[str] | None = None) -> int:
     p_inf.add_argument("--output", default=None, help="also write markdown here")
     p_inf.add_argument("--json", action="store_true")
     p_inf.set_defaults(func=_cmd_infer)
+
+    p_sw = sub.add_parser(
+        "swarm",
+        help="agent task ledger: contracts pinned by hash, budgets, "
+             "evidence, hash-chained events (harness state plane)")
+    sw_sub = p_sw.add_subparsers(dest="swarm_command", required=True)
+    for verb, help_text in (
+        ("init", "create a ledger (default .rattle-swarm)"),
+        ("add", "add a task, pinning its contract by SHA-256"),
+        ("claim", "claim a task as an agent/model"),
+        ("complete", "complete with evidence hashes, never prose"),
+        ("fail", "fail with reason + counterexample, kept as evidence"),
+        ("list", "list tasks and status summary"),
+        ("events", "ordered event stream for harness observability"),
+        ("verify", "recompute the event hash chain, detect tampering"),
+        ("route", "recommend model tier by risk/complexity + budget"),
+        ("handoff", "self-contained agent brief for a task"),
+    ):
+        p = sw_sub.add_parser(verb, help=help_text)
+        p.add_argument("--ledger", default=".rattle-swarm",
+                       help="ledger directory (default: .rattle-swarm)")
+        if verb == "init":
+            p.add_argument("--force", action="store_true",
+                           help="replace an existing ledger (history lost)")
+        if verb == "add":
+            p.add_argument("title")
+            p.add_argument("--contract", default=None,
+                           help="contract markdown, pinned by hash")
+            p.add_argument("--budget-tokens", type=int, default=None)
+            p.add_argument("--budget-seconds", type=int, default=None)
+            p.add_argument("--permission", action="append", default=[],
+                           help="granted permission (repeatable)")
+            p.add_argument("--accept", action="append", default=[],
+                           help="acceptance check (repeatable)")
+            p.add_argument("--evidence-required", action="append", default=[],
+                           help="evidence kind required (repeatable)")
+            p.add_argument("--risk", default=None,
+                           choices=("low", "medium", "high", "critical"))
+        if verb in ("claim", "complete", "fail", "handoff"):
+            p.add_argument("task", help="task id from swarm list")
+        if verb == "claim":
+            p.add_argument("--agent", required=True)
+            p.add_argument("--model", default=None)
+        if verb == "complete":
+            p.add_argument("--evidence", action="append", default=[],
+                           help="evidence file or SHA-256 (repeatable)")
+            p.add_argument("--spend-tokens", type=int, default=None)
+            p.add_argument("--spend-seconds", type=int, default=None)
+            p.add_argument("--note", default=None)
+        if verb == "fail":
+            p.add_argument("--reason", required=True)
+            p.add_argument("--counterexample", default=None)
+            p.add_argument("--spend-tokens", type=int, default=None)
+            p.add_argument("--spend-seconds", type=int, default=None)
+        if verb == "list":
+            p.add_argument("--status", default=None,
+                           choices=("open", "claimed", "completed", "failed"))
+        if verb == "events":
+            p.add_argument("--since", type=int, default=0,
+                           help="only events with seq greater than this")
+            p.add_argument("--kind", default=None, help="filter by event kind")
+            p.add_argument("--task", default=None, help="filter by task id")
+        if verb == "route":
+            p.add_argument("task", nargs="?", default=None,
+                           help="task id (optional if --description given)")
+            p.add_argument("--description", default=None,
+                           help="route a free-text task description")
+        p.add_argument("--json", action="store_true",
+                       help="machine-readable output")
+        p.set_defaults(func=_cmd_swarm)
+
+    p_ho = sub.add_parser(
+        "handoff",
+        help="self-contained agent brief for a swarm task "
+             "(alias of swarm handoff)")
+    p_ho.add_argument("task", help="task id from swarm list")
+    p_ho.add_argument("--ledger", default=".rattle-swarm",
+                      help="ledger directory (default: .rattle-swarm)")
+    p_ho.add_argument("--json", action="store_true",
+                      help="machine-readable output")
+    p_ho.set_defaults(func=_cmd_swarm, swarm_command="handoff")
 
     # Vendored sibling tools, one toolchain: each delegates to the
     # subpackage copied from its standalone repo (same author, MIT),

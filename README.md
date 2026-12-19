@@ -412,7 +412,29 @@ rattle-kit target spec.json --json                  # per-target plans with hone
 rattle-kit equiv --old old:fn --new new:fn --json   # exit 0 equivalent on tested inputs, 1 counterexample, 2 bad input
 rattle-kit receipt . --json                         # exit 0 nothing missing, 1 missing evidence listed, 2 bad path
 rattle-kit infer src/mod.py --json                  # inferred draft + holes; exit 0, 2 bad module
+rattle-kit swarm init --json                        # ledger in .rattle-swarm (tasks.json + events.jsonl)
+rattle-kit swarm add "<title>" --contract contracts/x.md --budget-tokens 20000 --evidence-required gate-json --json # contract pinned by SHA-256
+rattle-kit swarm route <task-id> --json             # tier local-tool|small|standard|frontier|human + reasons + budget estimate
+rattle-kit handoff <task-id>                        # self-contained agent brief: contract slice, checks, budget, permissions, prior failures
+rattle-kit swarm claim <task-id> --agent w1 --model <model> --json # exit 1 if pinned contract changed
+rattle-kit swarm complete <task-id> --evidence gate.json --spend-tokens 9000 --json # evidence hashes required, prose done refused
+rattle-kit swarm fail <task-id> --reason "<why>" --counterexample "<witness>" --json # kept as negative evidence
+rattle-kit swarm events --since <seq> --json        # ordered harness observability stream
+rattle-kit swarm verify --json                      # exit 0 event hash chain intact, 1 tampered
 ```
+
+Harnesses managing many agents asked for "done" as checkable state,
+not prose. `swarm` is that ledger: tasks pin their contract by
+SHA-256 at add time (claim/complete refuse a changed contract, so a
+worker cannot weaken its own spec), carry agent/model identity,
+token/time budgets with recorded spend and over-budget flags, and
+require evidence files or hashes to complete. Every transition
+appends to a hash-chained JSONL event log (`swarm events --since`,
+`swarm verify` detects edited history). `handoff` generates the
+worker brief from ledger state so it cannot drift from the task.
+Honest limits: local file ledger, hash chaining detects tampering
+but does not prove authorship, budgets are recorded and flagged
+rather than enforced inside other tools, routing is heuristic.
 
 Falsify before you prove, never weaken a contract silently, and
 treat exit 1 as "read the findings", not "retry blindly".
