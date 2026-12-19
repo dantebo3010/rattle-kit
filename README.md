@@ -31,6 +31,24 @@ rattle-kit check my-parser       # verify scaffold + contract structure
 rattle-kit check my-parser --json
 ```
 
+## One toolchain
+
+The whole rattle-* family ships inside rattle-kit as subcommands, so
+one install covers the contract-first workflow end to end. Each
+subcommand is the standalone tool vendored in, same flags, same exit
+codes, no extra dependencies:
+
+```sh
+rattle-kit ensures scan src/     # contract coverage for Python today
+rattle-kit gate src/auth.py      # sensitive change needs evidence
+rattle-kit review --base main    # flag contract weakening in a diff
+rattle-kit scan contracts/       # find weak or trivial contracts
+```
+
+Run `rattle-kit <subcommand> --help` for each tool's full options.
+The standalone repos (rattle-ensures, rattle-gate, rattle-review,
+rattle-scan) remain available if you want just one piece.
+
 `init` creates:
 
 - `AGENTS.md` / `CLAUDE.md`: the contract-first brief. Read the

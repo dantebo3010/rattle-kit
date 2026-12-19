@@ -57,7 +57,17 @@ def _cmd_check(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+_DELEGATED = ("ensures", "gate", "review", "scan")
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in _DELEGATED:
+        # Dispatch directly so the vendored tool sees its own flags,
+        # including --help, exactly as the standalone CLI would.
+        return _make_delegate(argv[0])(
+            argparse.Namespace(rest=argv[1:])
+        )
     parser = argparse.ArgumentParser(
         prog="rattle-kit",
         description=(
@@ -80,8 +90,36 @@ def main(argv: list[str] | None = None) -> int:
     p_check.add_argument("--json", action="store_true", help="machine-readable output")
     p_check.set_defaults(func=_cmd_check)
 
+    # Vendored sibling tools, one toolchain: each delegates to the
+    # subpackage copied from its standalone repo (same author, MIT),
+    # so rattle-kit is self-contained with no extra installs.
+    for name, help_text in (
+        ("ensures", "runtime requires/ensures contracts for Python (rattle-ensures)"),
+        ("gate", "CI gate: no sensitive change without evidence (rattle-gate)"),
+        ("review", "flag contract weakening in a git diff (rattle-review)"),
+        ("scan", "find weak or trivial contracts (rattle-scan)"),
+    ):
+        p = sub.add_parser(name, help=help_text, add_help=False)
+        p.add_argument("rest", nargs=argparse.REMAINDER)
+        p.set_defaults(func=_make_delegate(name))
+
     args = parser.parse_args(argv)
     return args.func(args)
+
+
+def _make_delegate(name: str):
+    def run(args: argparse.Namespace) -> int:
+        if name == "ensures":
+            from .ensures.cli import main as tool_main
+        elif name == "gate":
+            from .gate.cli import main as tool_main
+        elif name == "review":
+            from .review.cli import main as tool_main
+        else:
+            from .scan.cli import main as tool_main
+        return tool_main(args.rest)
+
+    return run
 
 
 if __name__ == "__main__":
