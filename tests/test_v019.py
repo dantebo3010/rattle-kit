@@ -17,7 +17,7 @@ class TestDemo(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         report = json.loads(proc.stdout)
         self.assertTrue(report["ok"])
-        self.assertEqual(report["contracts_checked"], 4)
+        self.assertEqual(report["contracts_checked"], 5)
         self.assertEqual(report["lint_errors"], 0)
         self.assertEqual([s["step"] for s in report["steps"]],
                          ["init", "check", "lint", "classify", "scan", "receipt"])
