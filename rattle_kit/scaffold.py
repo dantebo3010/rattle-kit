@@ -1,7 +1,7 @@
 """Project scaffolding for contract-first Rattle work.
 
 The scaffold is deliberately small: an agent brief (AGENTS.md /
-CLAUDE.md), folders for specs, proofs and source, the four contract
+CLAUDE.md), folders for specs, proofs and source, the five contract
 templates under contracts/, and a README that states the limits
 honestly. Nothing here compiles or proves anything; it sets up the
 working agreement so a human and an AI agent start in the right
@@ -18,6 +18,7 @@ TEMPLATE_NAMES = (
     "auth-token-check",
     "money-arithmetic",
     "sandbox-permission-check",
+    "file-upload",
 )
 
 AGENTS_MD = """\
@@ -44,7 +45,7 @@ Rust, Lean, or Agda habits.
 
 1. Pick the boundary. Start from a template in `contracts/` (untrusted
    parser, auth token check, money arithmetic, sandbox permission
-   check) and adapt it to the real boundary in `specs/`.
+   check, file upload) and adapt it to the real boundary in `specs/`.
 2. Write the contract in plain English first: what the caller must
    guarantee (`requires`), what the function promises (`ensures`),
    the failure modes, and every assumption about the environment.
