@@ -10,12 +10,10 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    env:
-      PYTHON_KEYRING_BACKEND: keyrings.alt.file.PlaintextKeyring
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install keyrings.alt
-      - run: python -m unittest discover -s tests
+      - run: sudo apt-get update && sudo apt-get install -y dbus gnome-keyring
+      - run: dbus-run-session -- python -m unittest discover -s tests
