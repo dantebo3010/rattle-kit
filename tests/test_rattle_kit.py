@@ -126,3 +126,23 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FileUploadTemplateTests(unittest.TestCase):
+    def test_file_upload_template_covers_upload_risks(self):
+        self.assertIn("file-upload", TEMPLATE_NAMES)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "proj"
+            scaffold(target)
+            text = (
+                target / "contracts" / "file-upload.md"
+            ).read_text(encoding="utf-8").lower()
+            for phrase in (
+                "filename sanitisation",
+                "size limits",
+                "content-type validation",
+                "never execute",
+                "quota",
+                "nosniff",
+            ):
+                self.assertIn(phrase, text)
