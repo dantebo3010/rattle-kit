@@ -61,3 +61,11 @@ or another untrusted source and stores, processes, or later serves it.
   the auth-boundary template.
 - Parsing the uploaded file's contents; see the untrusted-parser
   template.
+
+## Assumptions
+
+- Rattle is a research preview: adapt this template to your stack and
+  verify each clause with your own tests before relying on it.
+- The platform provides a content-sniffing or parsing library for the
+  allowlisted types; if it does not, treat the upload as opaque data and
+  never render it inline.
