@@ -3,7 +3,7 @@
 Use for any endpoint, form, or import path that accepts a file from a user
 or another untrusted source and stores, processes, or later serves it.
 
-## Requires (caller / environment)
+## Requires 
 
 - The caller states an allowlist of accepted file types, a maximum size
   per file, and a per-user storage quota before any upload is accepted.
@@ -12,7 +12,7 @@ or another untrusted source and stores, processes, or later serves it.
 - The caller identifies the authenticated owner of the upload; anonymous
   uploads, if allowed at all, get stricter size and quota limits.
 
-## Ensures (implementation)
+## Ensures
 
 - Filename sanitisation: the client-supplied filename is never used as a
   storage path. Strip directory components and path separators (`../`,
