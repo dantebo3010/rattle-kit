@@ -69,3 +69,31 @@ or another untrusted source and stores, processes, or later serves it.
 - The platform provides a content-sniffing or parsing library for the
   allowlisted types; if it does not, treat the upload as opaque data and
   never render it inline.
+## Failure modes
+
+- Rejected uploads (bad name, too large, wrong type, quota) leave no
+  partial or orphaned file, release any quota reservation, and return
+  an error that leaks no server paths or other users' filenames.
+- Quota accounting is atomic under concurrent uploads: parallel
+  requests cannot each pass a check-then-write race and jointly exceed
+  the per-user quota.
+- Archive extraction enforces entry-count, per-entry, total expanded
+  size, and compression-ratio limits, and rejects symlink/hardlink
+  entries, so a zip bomb cannot exhaust disk or escape the destination.
+- Inline serving, where required, uses a separate origin or a strict
+  Content-Security-Policy sandbox so active content (HTML, SVG, XML)
+  cannot run script in the application origin; the original filename
+  is encoded safely in Content-Disposition and escaped when displayed.
+- Download and delete check that the requester owns the file (or is
+  otherwise authorised); guessing another user's file id is not enough.
+
+## What a proof must cover
+
+- Every stored path is server-generated and inside the upload
+  directory, for any client-supplied name, including traversal,
+  dotfiles, reserved names, and archive entry names.
+- Size, quota, entry-count, and expanded-size limits hold under
+  streaming and concurrent uploads, with cleanup on every failure.
+- Type decisions come from file contents, and active content cannot
+  execute in the application origin when served.
+- Only the owner (or an authorised role) can download or delete.
